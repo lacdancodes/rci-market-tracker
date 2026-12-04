@@ -1034,6 +1034,9 @@ function autoPlan(p) {
     actions.push({ type: 'listbuy', tradeId: 'relist:' + e.k, tries: Math.min(1, e.tries || 0), kind: 'gear', itemId: e.itemId, nome: e.nome, refino: e.refino || 0, opcoes: e.opcoes || [], qty: 1, to: e.to, why: 'relistar depois do ajuste de preço' }); lbLeft--; }
   const stuck = [];
   for (const t of waitingMain) {
+    // main sells only pieces worth mainMin or more: a cheaper bought piece goes to conta 2, not to main's market
+    // (2026-12-04, user: "if we bought them, they're supposed to go to the second account")
+    if (multiOn && t.kind === 'gear' && (t.targetPrice || 0) < M.mainMin) { stuck.push(t); continue; }
     if (lbLeft <= 0) { stuck.push(t); continue; }
     if ((t.listTries || 0) >= 3 && now - (t.listTriedAt || 0) < 3 * 36e5) continue;
     actions.push({ type: 'listbuy', tradeId: t.id, tries: t.listTries || 0, kind: t.kind, itemId: t.itemId, nome: t.nome, refino: t.refino || 0, opcoes: t.opcoes || [], qty: t.qty || 1, to: t.targetPrice, why: 'comprado antes, ainda sem anúncio' }); lbLeft--;
@@ -1042,7 +1045,7 @@ function autoPlan(p) {
   if (multiOn && !cfg.dry) {
     let asked = 0;
     for (const t of stuck) if (t.kind === 'gear') {
-      t.transfer = { state: 'pedido', at: now }; t.note = 'Piloto: limite de 100 anúncios/24 h na conta principal: troque para a conta 2';
+      t.transfer = { state: 'pedido', at: now }; t.note = (t.targetPrice || 0) < M.mainMin ? `Piloto: revenda abaixo de ${kz(M.mainMin)}: é da conta 2, troque no jogo` : 'Piloto: limite de 100 anúncios/24 h na conta principal: troque para a conta 2';
       pushAlert('main', 'transferir', `📦 Mande para a conta 2: ${t.nome}${t.refino ? ' +' + t.refino : ''} (${(t.opcoes || []).map((o) => o.texto || o).join(', ')})`, 'tr|' + t.id); asked++;
     }
     // still not traded after 12 h: remind (once per 12 h)
@@ -1401,6 +1404,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/bag' && req.method === 'POST') {
       const body = await readBody(req), verdicts = bagVerdicts(body);
+      // the last bag the Mochila overlay saw (main): lets us check which pieces were bought by us
+      try { fs.writeFileSync(path.join(DATA, 'lastbag.json'), JSON.stringify({ at: Date.now(), items: (body.items || []).map((x, i) => ({ ...x, v: verdicts[i] && verdicts[i].v, net: verdicts[i] && verdicts[i].net, flag: verdicts[i] && verdicts[i].flag })) })); } catch {}
       // pieces waiting to be traded to conta 2 wear the "conta 2" badge in the Mochila
       const waiting = new Map();
       for (const t of Object.values(db.trades)) if (t.transfer && t.transfer.state === 'pedido' && acctOfT(t) === 'main') { const k = numKeyOf(t.itemId, t.refino, t.opcoes); waiting.set(k, (waiting.get(k) || 0) + 1); }
