@@ -4,7 +4,7 @@
 (async () => {
   const ORIGIN = '__RCI_ORIGIN__';
   const API = 'https://api.roclassicidle.com.br/';
-  const VERSION = 32;
+  const VERSION = 33;
   const S = (window.__rci = window.__rci || { tpl: {}, auth: null });
   // A click on the bookmark always takes over: the dashboard has just switched to a new session id, so an older run's data
   // would be thrown away. The older run stops at its next background request (generation check in the request gate).
@@ -723,13 +723,71 @@
       const tiles = new Map();      // slot index -> { sig, key }
       const verdicts = new Map();   // item key -> verdict from the server
       const npcSeen = {};           // itemId -> price already sent
-      let lastBagSig = "", eligBusy = null, tilesVer = 0, elig = [], base = {}, eligAt = 0, reqSeq = 0, lastAsk = '', npcLearnAt = 0, charId = null;
+      let lastBagSig = null, eligBusy = null, tilesVer = 0, elig = [], base = {}, eligAt = 0, reqSeq = 0, lastAsk = '', npcLearnAt = 0, charId = null;
       let off = false; try { off = localStorage.rciBagOff === '1'; } catch (e) {}
       let focusNpc = false;
       const fmt = (n) => n == null ? '?' : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace('.0', '') + 'M' : n >= 1000 ? Math.round(n / 1000) + 'k' : String(Math.round(n));
       const zeny = (n) => n == null ? '?' : Math.round(n).toLocaleString('pt-BR') + ' z';
       const iconId = (el) => Number(((el && el.querySelector('img') || {}).src || '').match(/item\/(\d+)\.png/)?.[1] || 0);
-      const sigOf = (t) => t.dataset.index + '|' + iconId(t) + '|' + [...t.querySelectorAll('.mo-runa')].map((r) => r.dataset.r).join('');
+      // what a tile looks like (picture + rune dots) and where it is; an item keeps its look when it moves
+      const lookOf = (t) => iconId(t) + '|' + [...t.querySelectorAll('.mo-runa')].map((r) => r.dataset.r).join('');
+      const sigOf = (t) => t.dataset.index + '|' + lookOf(t);
+      const lookOfSig = (sig) => sig.slice(sig.indexOf('|') + 1);
+      /* Identities survive a restart of the script: saved per character in this browser, restored at start (a tile whose
+         slot and look are unchanged keeps its identity, no tooltip read). Checked once against the market's own copy of
+         the bag; any look that doesn't add up is read again. */
+      const STORE = 'rciBagTiles';
+      let restored = false, savedVer = -1;
+      function restoreTiles() {
+        try {
+          const j = JSON.parse(localStorage[STORE] || 'null');
+          if (!j || j.char !== S.charId || Date.now() - j.at > 7 * 864e5) return;
+          for (const [idx, info] of j.tiles || []) tiles.set(String(idx), info);
+          restored = tiles.size > 0;
+        } catch (e) {}
+      }
+      function saveTiles() {
+        if (savedVer === tilesVer) return; savedVer = tilesVer;
+        try { localStorage[STORE] = JSON.stringify({ char: S.charId, at: Date.now(), tiles: [...tiles.entries()].slice(0, 400) }); } catch (e) {}
+      }
+      /* The bag changed (item added, removed, moved, sorted). Keep what can't be wrong, re-read only the rest:
+         - a look with one known identity (every copy seen had the same runes) and no more copies than before: same item,
+           whatever slot it moved to;
+         - a look shared by copies with different runes: kept only if none of those tiles moved; otherwise all re-read;
+         - a new look, or more copies of a look than before: read. */
+      function reassign(allTiles) {
+        const prevBy = new Map();
+        for (const [idx, info] of tiles) { const c = lookOfSig(info.sig); if (!prevBy.has(c)) prevBy.set(c, []); prevBy.get(c).push({ idx, info }); }
+        const nowBy = new Map();
+        for (const t of allTiles) { if (!iconId(t)) continue; const c = lookOf(t); if (!nowBy.has(c)) nowBy.set(c, []); nowBy.get(c).push(t); }
+        const next = new Map();
+        for (const [c, ts] of nowBy) {
+          const prev = prevBy.get(c) || [];
+          if (!prev.length) continue;
+          const keys = new Set(prev.map((x) => x.info.key));
+          if (keys.size === 1) {
+            if (ts.length > prev.length) continue;   // a new copy arrived and could carry other runes: read them all
+            const info = prev[0].info;
+            for (const t of ts) next.set(t.dataset.index, { ...info, sig: sigOf(t) });
+          } else {
+            const same = ts.length === prev.length && ts.every((t) => { const p = tiles.get(t.dataset.index); return p && p.sig === sigOf(t); });
+            if (same) for (const t of ts) next.set(t.dataset.index, tiles.get(t.dataset.index));
+          }
+        }
+        tiles.clear(); for (const [k, v] of next) tiles.set(k, v);
+        tilesVer++;
+      }
+      // after a restart: the market's copy of the bag must hold at least as many of each item as the restored tiles say
+      function checkRestored() {
+        if (!restored || !elig.length) return;
+        restored = false;
+        const have = new Map(); for (const x of elig) { const k = keyOf(x.item.itemId, x.item.refino, x.item.opcoes); have.set(k, (have.get(k) || 0) + 1); }
+        const want = new Map(); for (const info of tiles.values()) want.set(info.key, (want.get(info.key) || 0) + 1);
+        const bad = new Set(); for (const [idx, info] of tiles) if ((want.get(info.key) || 0) > (have.get(info.key) || 0)) bad.add(lookOfSig(info.sig));
+        if (!bad.size) return;
+        for (const [idx, info] of [...tiles]) if (bad.has(lookOfSig(info.sig))) tiles.delete(idx);
+        tilesVer++;
+      }
 
       // read one tile's tooltip: hover it, read, leave (about 60 ms; the tooltip closes again)
       // scrolling moves/recycles tiles under the tooltip: nothing is read while the bag scrolls, and for 600 ms after
@@ -972,6 +1030,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
         if (Object.keys(fresh).length) { send('npc-prices', { prices: fresh }); npcLearnAt = Date.now(); }
       }
 
+      restoreTiles();
       (async () => {
         while (alive && S.gen === myGen && !cancelled && !pop.closed) {
           try {
@@ -984,12 +1043,13 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
               if (Date.now() - eligAt > 10 * 60000) bgRefresh();
               // identify new or changed tiles only (a tile changes when its slot gets another item)
               let changed = false;
-              // two copies of an item with the same rune count look identical (icon + rune dots), so when the bag changes
-              // at all (items added, removed, moved) every tile is read again: a cached identity can belong to another copy
+              // two copies that look alike (same picture + rune dots) can carry different runes: when the bag changes only
+              // those looks are re-read; everything else keeps its identity (reassign). The first look after a restart
+              // keeps the restored identities of unchanged slots.
               const allTiles = [...sr.querySelectorAll('.mo-grade .mo-item')];
               const bagSig = allTiles.map(sigOf).join(',');
-              // verdicts are keyed by the item itself, so they stay valid; only the slot -> item map is thrown away
-              if (!scrolling() && bagSig !== lastBagSig) { if (lastBagSig) tiles.clear(); lastBagSig = bagSig; }
+              if (!scrolling() && bagSig !== lastBagSig) { if (lastBagSig !== null || restored) reassign(allTiles); lastBagSig = bagSig; }
+              checkRestored();
               let fresh = 0; scanFail = 0;
               for (const t of allTiles) {
                 if (!alive) break;
@@ -1014,6 +1074,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
               const askSig = eligAt + '|' + npcLearnAt + '|' + (S.bagCfgAt || 0) + '|' + tilesVer;
               if (askSig !== lastAsk && Date.now() - npcLearnAt > 2000 && !midAsk) { lastAsk = askSig; midAsk = ask().then((ok) => { serverDown = !ok; if (!ok) lastAsk = ''; paint(); }).finally(() => { midAsk = null; }); }
               paint();
+              saveTiles();
             } else if (sr) paint();
           } catch (e) { /* the advisor is a helper: never break the sync for it */ }
           await sleep(1500);
