@@ -126,7 +126,7 @@
       // small request/answer calls from the game tab (which account it is; alerts + history every few minutes)
       else if (kind === 'rpc' && ['/api/whoami', '/api/poll'].includes(payload.path)) {
         const back = (data, error) => e.source && e.source.postMessage({ rci: 'rpc', nonce, reqId: payload.reqId, data, error }, GAME_ORIGIN);
-        api(payload.path, payload.body || {}).then((d) => back(d, null)).catch((err) => back(null, err.message));
+        api(payload.path, payload.body || {}).then((d) => { if (payload.path === '/api/whoami' && d && d.role) { sessionStorage.rciRole = d.role; emit('link'); } back(d, null); }).catch((err) => back(null, err.message));
       }
       else if (kind === 'bag-flag') api('/api/flags', payload).catch((err) => log('Erro ao marcar item: ' + err.message));
       else if (kind === 'npc-prices') api('/api/npc', payload).then((r) => r.learned && log(`Preços de NPC aprendidos: ${r.learned} itens (total ${r.total}).`)).catch(() => {});
@@ -158,6 +158,8 @@
 
   window.RCIRelay = {
     GAME_ORIGIN, gameLink, sendCmd, start,
+    // which account the game tab that opened this panel is ('main' | 'alt'); commands only reach that account
+    linkRole: () => (gameLink() ? sessionStorage.rciRole || 'main' : null),
     active: () => !!nonce,
     pendingCount: () => pendingCmds.size,
     title: () => titleText,

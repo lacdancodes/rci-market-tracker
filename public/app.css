@@ -449,3 +449,8 @@ button.rchip:hover { border-color: var(--accent); }
 .av-rare-h { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 8px; }
 .av-gem { font-size: 22px; line-height: 1; color: #b46be6; text-shadow: 0 0 12px color-mix(in srgb, #b46be6 60%, transparent); }
 .av-rare-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
+/* account tag (two accounts) */
+.acct{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;font-size:10.5px;font-weight:600;line-height:16px;vertical-align:1px;white-space:nowrap}
+.acct.a-main{background:color-mix(in srgb,#3b82f6 18%,transparent);color:#3b82f6}
+.acct.a-alt{background:color-mix(in srgb,#a855f7 20%,transparent);color:#a855f7}
+.tile.acct-tile.a-main{box-shadow:inset 3px 0 0 #3b82f6}.tile.acct-tile.a-alt{box-shadow:inset 3px 0 0 #a855f7}

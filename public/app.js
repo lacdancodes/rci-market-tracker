@@ -271,6 +271,8 @@
   const optText = (opcoes) => (opcoes || []).map((o) => (o && (o.texto || o.nome)) || '').filter(Boolean).join(', ');
   const hasExtras = (x) => (x.opcoes && x.opcoes.length) || (x.cartas && x.cartas.filter(Boolean).length);
 
+  let ownIdsCache = null, ownIdsOf = null;
+  const ownIds = () => { if (ownIdsOf !== S.listings) { ownIdsOf = S.listings; ownIdsCache = new Set((S.listings || []).map((l) => l.id)); } return ownIdsCache; };
   function analyzeListing(L) {
     const myUnit = L.precoMinor / Math.max(1, L.quantidade || 1);
     const det = S.details[`${L.itemId}|${L.refino || 0}`] || null;
@@ -279,7 +281,8 @@
     if (!det) { out.state = 'nodata'; return out; }
     const ref = L.refino || 0;
     const bought = new Set((S.trades || []).map((t) => t.listingId));
-    let pool = (det.anuncios || []).filter((a) => !a.minha && a.id !== L.id && !bought.has(a.id) && (a.status || 'ATIVA') === 'ATIVA' && (a.refino || 0) === ref);
+    const ours = ownIds();
+    let pool = (det.anuncios || []).filter((a) => !a.minha && a.id !== L.id && !bought.has(a.id) && !ours.has(a.id) && (a.status || 'ATIVA') === 'ATIVA' && (a.refino || 0) === ref);
     if (!pool.length && det.vendedores?.length && !hasExtras(L)) pool = det.vendedores.map((v) => ({ precoMinor: v.precoUnitarioMinor * v.quantidade, qtd: v.quantidade }));
     const similar = pool.filter((a) => sameCards(a.cartas, L.cartas) && atLeastAsGood(a.opcoes, L.opcoes));
     const plain = pool.filter((a) => !hasExtras(a)), runed = pool.filter((a) => hasExtras(a));
@@ -361,7 +364,7 @@
       const nome = l?.nome || String(e.resumo || '').replace(/^Vendido:\s*/i, '');
       const row = l ? byId.get(l.itemId) : null;
       const gross = l?.precoMinor ?? null;
-      return { e, l, nome, at: e.em, net: e.valorMinor, gross, fee: gross != null ? gross - e.valorMinor : null, qty: l?.quantidade || 1,
+      return { e, l, acct: e.acct || l?.acct || 'main', nome, at: e.em, net: e.valorMinor, gross, fee: gross != null ? gross - e.valorMinor : null, qty: l?.quantidade || 1,
         unit: gross != null ? gross / (l?.quantidade || 1) : null, tts: l?.criadaEm ? e.em - l.criadaEm : null, avg7: row?.media7DiasMinor ?? null, icone: l?.icone || row?.icone, itemId: l?.itemId ?? row?.itemId, cat: l?.categoria || row?.categoria || null };
     }).sort((a, b) => b.at - a.at);
   }
@@ -373,6 +376,28 @@
     if (!refs.has(k)) { if (refs.size > 3000) refs.clear(); refs.set(k, { itemId: String(id), refino: L.refino || 0, opcoes: L.opcoes || [], unit }); }
     return esc(k);
   }
+  /* ---------- two accounts: every listing / sale / position carries acct ('main' | 'alt') ---------- */
+  const hasAlt = () => !!(S.accounts && S.accounts.alt);
+  const acctOf = (x) => (x && x.acct === 'alt' ? 'alt' : 'main');
+  const acctName = (a) => (a === 'alt' ? 'Conta 2' + (S.accounts?.alt?.nome ? ' · ' + S.accounts.alt.nome : '') : 'Principal' + (S.accounts?.main?.nome ? ' · ' + S.accounts.main.nome : ''));
+  const acctTag = (x) => (hasAlt() && x && x.acct ? `<span class="acct a-${acctOf(x)}" title="${esc(acctName(acctOf(x)))}">${acctOf(x) === 'alt' ? 'Conta 2' : 'Principal'}</span>` : '');
+  try { ui.acct = localStorage.rciAcct || 'all'; } catch (e) { ui.acct = 'all'; }
+  const acctOk = (x) => !hasAlt() || ui.acct === 'all' || acctOf(x) === ui.acct;
+  const acctSeg = () => (hasAlt() ? `<div class="seg" role="group" aria-label="Conta">${[['all', 'Todas'], ['main', 'Principal'], ['alt', 'Conta 2']].map(([k, t]) => `<button data-acctf="${k}" class="${ui.acct === k ? 'on' : ''}">${t}</button>`).join('')}</div>` : '');
+  const bindAcct = (root) => root.querySelectorAll('[data-acctf]').forEach((b) => (b.onclick = () => { ui.acct = b.dataset.acctf; try { localStorage.rciAcct = ui.acct; } catch (e) {} render(); }));
+  // capital per account: open positions (cost), what is listed (asking prices), and conta 2's zeny
+  function capitalByAcct() {
+    const out = { main: { pos: 0, n: 0, listed: 0, nl: 0 }, alt: { pos: 0, n: 0, listed: 0, nl: 0 } };
+    for (const t of S.trades || []) if (!['vendido', 'cancelado', 'falhou'].includes(t.status)) { const o = out[acctOf(t)]; o.pos += t.buyPrice || 0; o.n++; }
+    for (const l of S.listings || []) if (l.status === 'ATIVA') { const o = out[acctOf(l)]; o.listed += l.precoMinor || 0; o.nl++; }
+    return out;
+  }
+  const capitalTiles = () => {
+    if (!hasAlt()) return '';
+    const c = capitalByAcct(), a = S.accounts.alt || {};
+    const one = (k, o, extra) => tile(esc(acctName(k)), `${zs(o.pos)} <small class="muted">em ${o.n} posições</small>`, `${o.nl} anúncios · ${zs(o.listed)} anunciados${extra || ''}`, 'acct-tile a-' + k);
+    return one('main', c.main) + one('alt', c.alt, a.zeny != null ? ` · zeny ${zs(a.zeny)}` : '');
+  };
   function itemCell(nome, ic, L, id) {
     const sub = [];
     if (L && L.refino) sub.push('+' + L.refino);
@@ -381,7 +406,7 @@
     const o = L && optText(L.opcoes); if (o) sub.push(esc(o));
     const link = id != null && id !== '';
     const rk = L && (L.opcoes || []).length ? refKey(L, id ?? L.itemId) : null;
-    return `<div class="item ${link ? 'itemlink' : ''}" ${link ? `data-item="${esc(id)}" title="ver detalhes"` : ''}${rk ? ` data-ref="${rk}"` : ''}>${icon(ic)}<div><div class="nm">${esc(nome)}</div>${sub.length ? `<div class="sub">${sub.join(' · ')}</div>` : ''}</div></div>`;
+    return `<div class="item ${link ? 'itemlink' : ''}" ${link ? `data-item="${esc(id)}" title="ver detalhes"` : ''}${rk ? ` data-ref="${rk}"` : ''}>${icon(ic)}<div><div class="nm">${esc(nome)}${acctTag(L)}</div>${sub.length ? `<div class="sub">${sub.join(' · ')}</div>` : ''}</div></div>`;
   }
   const tile = (k, v, s = '', cls = '') => `<div class="tile ${cls}"><div class="k">${k}</div><div class="v">${v}</div>${s ? `<div class="s">${s}</div>` : ''}</div>`;
   const card = (title, hint, body, { act = '', id = '', cls = '' } = {}) => `<div class="card ${cls}" ${id ? `id="${id}"` : ''}><div class="card-h"><div><h3>${title}</h3>${hint ? `<div class="hint">${hint}</div>` : ''}</div>${act ? `<div class="act">${act}</div>` : ''}</div>${body}</div>`;
@@ -429,21 +454,21 @@
       return;
     }
     const all = salesRows();
-    const fit = (s) => itemOk(s.itemId, s.cat);
+    const fit = (s) => itemOk(s.itemId, s.cat) && acctOk(s);
     const sales = all.filter((s) => fit(s) && inPeriod(s.at));
     const prev = !F.d && periodDays() !== Infinity ? all.filter((s) => fit(s) && s.at < Date.now() - periodDays() * DAY && s.at >= Date.now() - 2 * periodDays() * DAY) : null;
     const nudges = new Set((S.queue || []).filter((q) => q.action === 'cleanup').map((q) => q.id));
     const active = S.listings.filter((l) => l.status === 'ATIVA' && !nudges.has(l.id)).map(analyzeListing);
-    const activeF = active.filter((a) => itemOk(a.L.itemId, a.L.categoria));
+    const activeF = active.filter((a) => itemOk(a.L.itemId, a.L.categoria) && acctOk(a.L));
     const under = activeF.filter((a) => a.state === 'undercut');
     const tts = median(sales.map((s) => s.tts).filter((x) => x != null));
-    const lab = (S.trades || []).filter((t) => t.status === 'vendido' && inPeriod(t.soldAt || t.openedAt) && itemOk(t.itemId));
+    const lab = (S.trades || []).filter((t) => t.status === 'vendido' && inPeriod(t.soldAt || t.openedAt) && itemOk(t.itemId) && acctOk(t));
     const days = dayList(all.at(-1)?.at);
     const daily = new Map(days.map((d) => [d, { net: 0, n: 0 }]));
     for (const s of all) if (fit(s)) { const d = daily.get(dayKey(s.at)); if (d) { d.net += s.net || 0; d.n++; } }
     const net = sum(sales, (s) => s.net);
     v.innerHTML = `
-      ${viewHead('Painel', `Suas vendas e anúncios · ${periodText()}${filtNote()}`)}
+      ${viewHead('Painel', `Suas vendas e anúncios · ${periodText()}${filtNote()}`, acctSeg())}
       <div class="kpis">
         <div class="tile hero"><div class="k">Líquido recebido · ${esc(periodText())}</div><div class="v">${z(net)}</div><div class="s">${delta(net, prev ? sum(prev, (s) => s.net) : null)} ${prev && sum(prev, (s) => s.net) > 0 ? `vs ${z(sum(prev, (s) => s.net))} nos ${F.p} dias anteriores` : `${sales.length} vendas`}</div>${spark([...daily.values()].map((d) => d.net))}</div>
         ${tile('Vendas', z(sales.length), `bruto ${zs(sum(sales, (s) => s.gross))} · taxa ${zs(sum(sales, (s) => s.fee))}`)}
@@ -451,6 +476,7 @@
         ${tile('Anúncios ativos', z(activeF.length), `valor ${zs(sum(activeF, (a) => a.L.precoMinor))} zeny`)}
         <a class="tile" href="${hashFor({ view: 'vender', f: { ...F, st: 'undercut' }, i: null })}" style="color:inherit;text-decoration:none"><div class="k">Superados por alguém</div><div class="v ${under.length ? 'down' : ''}">${under.length}</div><div class="s">de ${activeF.length} ativos · ver em Vender →</div></a>
         ${tile('Laboratório: lucro', `<span class="${sum(lab, (t) => t.profit) >= 0 ? '' : 'down'}">${z(sum(lab, (t) => t.profit))}</span>`, `${lab.length} revenda(s) no período`)}
+        ${capitalTiles()}
       </div>
       <div class="grid g3">
         ${card('Líquido por dia', `${F.cat || F.item ? 'Só o filtro atual · ' : ''}clique num dia para filtrar`, '<div id="ch-daily"></div>')}
@@ -472,8 +498,9 @@
     for (const s of all) if (inPeriod(s.at) && (!F.cat || s.cat === F.cat)) { const k = String(s.itemId ?? s.nome); const g = byItem.get(k) || { nome: s.nome, id: s.itemId, net: 0, n: 0 }; g.net += s.net || 0; g.n++; byItem.set(k, g); }
     Charts.hbars($('#ch-items'), [...byItem.values()].sort((a, b) => b.net - a.net).slice(0, 10).map((g) => ({ key: String(g.id), label: g.nome, values: [g.net], tip: Charts.head(esc(g.nome)) + Charts.row(null, z(g.net) + ' zeny') + `<div class="tt-s">${g.n} venda(s)</div>` })),
       { onClick: (r) => setF('item', r.key), selKey: F.item, empty: 'Nenhuma venda no período.' });
-    $('#csv-sales').onclick = () => downloadCsv('vendas.csv', ['data', 'item', 'qtd', 'bruto', 'taxa', 'liquido', 'preco_un', 'tempo_para_vender_h'],
-      sales.map((s) => [new Date(s.at).toISOString(), s.nome, s.qty, s.gross ?? '', s.fee ?? '', s.net, s.unit ? Math.round(s.unit) : '', s.tts != null ? (s.tts / 36e5).toFixed(1) : '']));
+    bindAcct(v);
+    $('#csv-sales').onclick = () => downloadCsv('vendas.csv', ['data', 'conta', 'item', 'qtd', 'bruto', 'taxa', 'liquido', 'preco_un', 'tempo_para_vender_h'],
+      sales.map((s) => [new Date(s.at).toISOString(), acctOf(s) === 'alt' ? 'conta 2' : 'principal', s.nome, s.qty, s.gross ?? '', s.fee ?? '', s.net, s.unit ? Math.round(s.unit) : '', s.tts != null ? (s.tts / 36e5).toFixed(1) : '']));
   }
   function attentionTable(under, active) {
     const stale = active.filter((a) => a.state !== 'undercut' && a.age > 3 * DAY && a.vsAvg != null && a.vsAvg > 0.25);
@@ -486,15 +513,15 @@
   function salesTable(sales) {
     if (!sales.length) return '<div class="empty">Nenhuma venda para este filtro.</div>';
     return `<div class="tw tall"><table><thead><tr><th>Vendido em</th><th>Item</th><th class="num">Preço</th><th class="num">Líquido</th><th class="num">Preço un.</th><th class="num">Média 7d hoje</th><th class="num">vs média</th><th class="num">Tempo p/ vender</th></tr></thead><tbody>
-      ${sales.slice(0, 200).map((s) => `<tr class="click" data-item="${s.itemId ?? ''}"><td class="nowrap">${dt(s.at)}</td><td>${itemCell(s.nome, s.icone, s.l)}</td><td class="num">${z(s.gross)}</td><td class="num"><b>${z(s.net)}</b></td>
+      ${sales.slice(0, 200).map((s) => `<tr class="click" data-item="${s.itemId ?? ''}"><td class="nowrap">${dt(s.at)}</td><td>${itemCell(s.nome, s.icone, s.l || { acct: s.acct })}</td><td class="num">${z(s.gross)}</td><td class="num"><b>${z(s.net)}</b></td>
         <td class="num">${z(s.unit)}</td><td class="num">${z(s.avg7)}</td><td class="num ${s.unit && s.avg7 ? (s.unit >= s.avg7 ? 'up' : 'down') : ''}">${s.unit && s.avg7 ? pct((s.unit - s.avg7) / s.avg7) : '–'}</td><td class="num">${dur(s.tts)}</td></tr>`).join('')}
     </tbody></table></div>`;
   }
   function buysAndMail() {
-    const buys = S.events.filter((e) => e.tipo === 'COMPRA' && inPeriod(e.em)).sort((a, b) => b.em - a.em);
+    const buys = S.events.filter((e) => e.tipo === 'COMPRA' && inPeriod(e.em) && acctOk(e)).sort((a, b) => b.em - a.em);
     const mails = S.mails.filter((m) => m.parsed && m.parsed.kind !== 'other' && inPeriod(m.firstSeen)).sort((a, b) => b.firstSeen - a.firstSeen);
     return `<details class="card" style="margin-top:16px"><summary>Suas compras no período <span class="muted small">(${buys.length})</span></summary>${buys.length ? `<div class="tw mid"><table><thead><tr><th>Quando</th><th>Resumo</th><th class="num">Valor</th></tr></thead><tbody>
-        ${buys.slice(0, 80).map((e) => `<tr><td class="nowrap">${dt(e.em)}</td><td>${esc(e.resumo)}</td><td class="num">${z(e.valorMinor)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nenhuma compra registrada no período.</div>'}</details>
+        ${buys.slice(0, 80).map((e) => `<tr><td class="nowrap">${dt(e.em)}</td><td>${esc(e.resumo)} ${acctTag(e)}</td><td class="num">${z(e.valorMinor)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nenhuma compra registrada no período.</div>'}</details>
       ${mails.length ? `<details class="card"><summary>Correio (lido pelo sync) <span class="muted small">(${mails.length})</span></summary><div class="tw mid"><table><thead><tr><th>Visto em</th><th>Tipo</th><th>Item</th><th class="num">Bruto</th><th class="num">Líquido</th></tr></thead><tbody>
         ${mails.slice(0, 80).map((m) => `<tr><td>${dt(m.firstSeen)}</td><td>${esc(m.titulo)}</td><td>${esc(m.parsed.item || '')}${m.parsed.qty > 1 ? ' x' + m.parsed.qty : ''}</td><td class="num">${z(m.parsed.gross)}</td><td class="num">${z(m.parsed.net)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`;
   }
@@ -503,8 +530,11 @@
   function renderVender() {
     const v = $('#main');
     const nudges = new Set((S.queue || []).filter((q) => q.action === 'cleanup').map((q) => q.id));
-    const activeAll = S.listings.filter((l) => l.status === 'ATIVA' && !nudges.has(l.id)).map(analyzeListing);
+    const activeAll = S.listings.filter((l) => l.status === 'ATIVA' && !nudges.has(l.id) && acctOk(l)).map(analyzeListing);
     const H = patience();
+    // commands go through the game tab that opened this panel: only that account's listings can be selected
+    const linked = R.linkRole ? R.linkRole() : null;
+    const mineHere = (L) => !hasAlt() || acctOf(L) === (linked || 'main');
     const order = { undercut: 0, nodata: 1, best: 2, alone: 3 };
     const rowsAll = activeAll.map((a) => ({ a, s: suggest(a), q: (S.queue || []).find((q) => q.id === a.L.id) }))
       .sort((x, y) => order[x.a.state] - order[y.a.state] || ((y.s ? y.s.at.ev - y.s.now.ev : 0) - (x.s ? x.s.at.ev - x.s.now.ev : 0)));
@@ -531,10 +561,19 @@
       const last = (x.q.log || []).at(-1);
       return `<span class="chip ${x.q.status === 'erro' ? 'bad' : /relistado|retirado|vendido|anunciado|limpo/.test(x.q.status) ? 'good' : 'warn'}" title="${esc(last ? (last.error || last.lines.join(' · ')) : '')}">${esc(x.q.status)}</span>`;
     };
-    const selectable = active.filter((a) => !locked(a.L));
+    const selectable = active.filter((a) => !locked(a.L) && mineHere(a.L));
+    // what each listed piece cost: the autopilot/lab position behind the listing; your own pieces cost nothing
+    const paidBy = new Map((S.trades || []).filter((t) => t.newListingId).map((t) => [t.newListingId, t]));
+    const paidCell = (L) => {
+      const t = paidBy.get(L.id);
+      if (!t) return '<span class="muted small" title="item seu (não comprado pelo piloto/laboratório)">seu</span>';
+      const q = L.quantidade || 1, net = (L.precoMinor || 0) * FEE - (t.buyPrice || 0);
+      return `${z((t.buyPrice || 0) / q)}<div class="small ${net >= 0 ? 'up' : 'down'}" title="se vender pelo seu preço, depois da taxa de 5%">${net >= 0 ? '+' : ''}${zs(net)} no seu preço</div>`;
+    };
     v.innerHTML = `
       ${viewHead('Vender', 'Seus anúncios ativos, o preço justo de cada um e quanto mudar para vender no prazo' + filtNote(), `
         <div class="toolbar" style="margin:0">
+          ${acctSeg()}
           <span class="muted small">Vender em até</span>
           <div class="seg">${[3, 7, 14, 30].map((d) => `<button data-pat="${d}" class="${d === H ? 'on' : ''}">${d} dias</button>`).join('')}</div>
           <span class="muted small">com chance de</span>
@@ -542,7 +581,7 @@
           <button class="btn ghost sm" data-sim="">Simulador</button>
         </div>`)}
       <div class="kpis">
-        ${tile('Anúncios ativos', z(active.length), `${zs(sum(active, (a) => a.L.precoMinor))} zeny anunciados`)}
+        ${tile('Anúncios ativos', z(active.length), hasAlt() ? `principal ${active.filter((a) => acctOf(a.L) === 'main').length} (${zs(sum(active.filter((a) => acctOf(a.L) === 'main'), (a) => a.L.precoMinor))}) · conta 2 ${active.filter((a) => acctOf(a.L) === 'alt').length} (${zs(sum(active.filter((a) => acctOf(a.L) === 'alt'), (a) => a.L.precoMinor))})` : `${zs(sum(active, (a) => a.L.precoMinor))} zeny anunciados`)}
         ${tile('Com similar mais barato', `<span class="${under ? 'down' : ''}">${under}</span>`, under ? 'baixe ou iguale o rival' : '✓ nenhum superado')}
         ${tile(`Valor esperado em ${H}d`, zs(evSug), `agora ${zs(evNow)} → ${evSug >= evNow ? '+' : ''}${zs(evSug - evNow)} com os sugeridos`)}
         ${tile('Modelo', '×' + (S.sim?.level?.factor || 1).toFixed(2), esc(`k = ${(S.sim?.k || 2.5).toFixed(1)} · ${S.sim?.level?.sold || 0} vendas com runas`))}
@@ -559,11 +598,12 @@
         <span class="grow"></span>
         ${link ? '<button class="btn ghost sm" id="q-refresh" title="lê seus anúncios agora pela aba do jogo">atualizar meus anúncios</button> <span class="chip good">● ligado ao jogo</span>' : '<span class="chip warn" title="Abra este painel pelo botão RCI Sync na aba do jogo">⚠ sem ligação com o jogo</span>'}
       </div>
-      <div class="card flush"><div class="tw">${rows.length ? `<table><thead><tr><th></th><th>Item</th><th class="num">Seu preço</th><th class="num" title="preço competitivo estimado para este item com estas runas">Valor justo</th>
+      <div class="card flush"><div class="tw">${rows.length ? `<table><thead><tr><th></th><th>Item</th><th class="num" title="quanto foi pago pela peça (compras do piloto e do laboratório)">Pago</th><th class="num">Seu preço</th><th class="num" title="preço competitivo estimado para este item com estas runas">Valor justo</th>
         <th>Concorrência</th><th class="num">Novo preço</th><th class="num">Chance em ${H}d</th><th>Ação</th><th></th></tr></thead><tbody>
         ${rows.map((x) => `<tr class="${sel.has(x.a.L.id) ? 'sel' : ''}">
-          <td><input type="checkbox" class="chk" aria-label="selecionar" data-sel="${esc(x.a.L.id)}" ${sel.has(x.a.L.id) ? 'checked' : ''} ${locked(x.a.L) ? 'disabled title="travado (1h após anunciar)"' : ''}></td>
+          <td><input type="checkbox" class="chk" aria-label="selecionar" data-sel="${esc(x.a.L.id)}" ${sel.has(x.a.L.id) ? 'checked' : ''} ${locked(x.a.L) ? 'disabled title="travado (1h após anunciar)"' : !mineHere(x.a.L) ? `disabled title="anúncio da ${esc(acctName(acctOf(x.a.L)))}: o piloto dela cuida; comandos à mão só pelo painel aberto na aba do jogo dessa conta"` : ''}></td>
           <td>${itemCell(x.a.L.nome, x.a.L.icone, x.a.L, x.a.L.itemId)}</td>
+          <td class="num">${paidCell(x.a.L)}</td>
           <td class="num">${z(x.a.myUnit)}<div class="small muted">há ${dur(x.a.age)}</div></td>
           <td class="num">${fairCell(x)}</td>
           <td>${stateChip(x.a)}${x.s && x.s.inp.S != null ? `<div class="small muted">mais barato: ${z(x.s.inp.S)}</div>` : ''}</td>
@@ -588,6 +628,7 @@
     const priceOf = (id) => Math.max(1, Math.round(+(v.querySelector(`[data-newprice="${CSS.escape(id)}"]`)?.value || 0)));
     $('#b-reprice').onclick = () => runBatch([...sel], 'reprice', priceOf);
     $('#b-pull').onclick = () => runBatch([...sel], 'pull', priceOf);
+    bindAcct(v);
     v.querySelectorAll('[data-pat]').forEach((b) => (b.onclick = () => { localStorage.rciPatience = b.dataset.pat; ui.sim.H = null; rerender('vender'); }));
     v.querySelectorAll('[data-target]').forEach((b) => (b.onclick = () => { localStorage.rciTarget = b.dataset.target; rerender('vender'); }));
     bindQueue(v);
@@ -789,6 +830,7 @@
         ${tile('Acertos', closedP.length ? pct(wins / closedP.length, false) : '–', `${wins} de ${closedP.length} com lucro`)}
         ${tile('Se vender no alvo', zs(atTarget), 'posições abertas, após a taxa')}
         ${tile('Tempo mediano até vender', dur(hold), 'do anúncio à venda')}
+        ${capitalTiles()}
       </div>
       <div class="grid g3">
         ${card('Lucro realizado por dia', 'Revendas do laboratório · clique num dia para filtrar', '<div id="ch-lab-day"></div>')}
@@ -1820,7 +1862,8 @@
           ${tile('Último ciclo', lastRun ? dur(Date.now() - lastRun.at) + ' atrás' : '–', `a cada ~${c.everyMin} min`)}
           ${tile('Compras hoje', `${todays.length} <small class="muted">/ ${c.maxBuysDay}</small>`, `${zs(spent)} de ${zs(c.maxSpendDay)}` + meter(spent, c.maxSpendDay))}
           ${tile('Capital em posições', zs(used), `de ${zs(lab.budget)} · ${openT.length}/${lab.maxPositions} posições` + meter(used, lab.budget))}
-          ${tile('Anúncios ativos', `${active} <small class="muted">/ 50</small>`, `deixa ${c.keepFree} vagas livres`)}
+          ${tile('Anúncios ativos', `${active} <small class="muted">/ ${hasAlt() ? 100 : 50}</small>`, hasAlt() ? '50 por conta' : `deixa ${c.keepFree} vagas livres`)}
+          ${capitalTiles()}
         </div>
       </div>
 

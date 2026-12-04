@@ -392,7 +392,7 @@ function prevMins() {
 /* Model fair value + base sell rate for my active and sold gear listings. */
 function myFair() {
   const out = {};
-  for (const l of Object.values(db.listings)) {
+  for (const l of [...Object.values(db.listings), ...Object.values(db.alt.listings)]) {   // both accounts
     if (l.status !== 'ATIVA' && l.status !== 'VENDIDA') continue;
     if (!['armas', 'armaduras', 'acessorios'].includes(l.categoria)) continue;
     const f = runes.fair({ ...l, qtd: l.quantidade });
@@ -1252,6 +1252,7 @@ function altPlan(p, cfg) {
 /* The game tab asks who it is (main / conta 2 / off) once it has the session. */
 function whoami(p) {
   const role = roleOf(p.acct, Array.isArray(p.ids) ? p.ids : null);
+  if (role === 'main' && p.nome && (db.settings.multi || {}).mainNome !== String(p.nome)) { db.settings.multi = { ...(db.settings.multi || {}), mainNome: String(p.nome).slice(0, 40) }; save('settings', db.settings); }
   if (role === 'alt') { db.alt.seenAt = Date.now(); if (p.zeny != null) db.alt.zeny = Number(p.zeny) || 0; if (p.nome) db.alt.nome = String(p.nome).slice(0, 40); save('alt', db.alt); }
   return { role, multi: multiCfg().on };
 }
@@ -1294,8 +1295,12 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/state' && req.method === 'GET') {
       return send(res, 200, {
         settings: db.settings, scans: db.scans, items: Object.values(db.items), mails: Object.values(db.mails).filter((m) => (m.firstSeen || 0) >= launchAt()),
-        syncs: db.syncs.slice(-30), details: db.details, listings: liveListings(), events: liveEvents(), launchAt: launchAt(),
-        counts: db.counts, trades: Object.values(db.trades).filter((t) => !t.own).sort((a, b) => b.openedAt - a.openedAt), queue: Object.values(db.queue).sort((a, b) => a.addedAt - b.addedAt), tape: Object.values(db.tape).sort((a, b) => b.at - a.at).slice(0, 3000), plan: syncPlan(), deltas: prevMins(), fair: myFair(), sim: runes.sim(), study: runes.lastStudy(),
+        syncs: db.syncs.slice(-30), details: db.details, launchAt: launchAt(),
+        // both accounts, each row tagged: the app shows which account holds it (conta 2's records stay apart on disk)
+        listings: [...liveListings().map((l) => ({ ...l, acct: 'main' })), ...Object.values(db.alt.listings).filter((l) => l.status === 'ATIVA' || (l.criadaEm || 0) >= launchAt()).map((l) => ({ ...l, acct: 'alt' }))],
+        events: [...liveEvents().map((e) => ({ ...e, acct: 'main' })), ...Object.values(db.alt.events).filter((e) => (e.em || 0) >= launchAt()).map((e) => ({ ...e, acct: 'alt' }))],
+        accounts: { main: { id: multiCfg().mainId, nome: multiCfg().mainNome || '' }, alt: multiCfg().altId ? { id: multiCfg().altId, nome: db.alt.nome || '', zeny: db.alt.zeny, seenAt: db.alt.seenAt, on: multiCfg().on } : null },
+        counts: db.counts, trades: Object.values(db.trades).filter((t) => !t.own).map((t) => ({ ...t, acct: acctOfT(t) })).sort((a, b) => b.openedAt - a.openedAt), queue: Object.values(db.queue).sort((a, b) => a.addedAt - b.addedAt), tape: Object.values(db.tape).sort((a, b) => b.at - a.at).slice(0, 3000), plan: syncPlan(), deltas: prevMins(), fair: myFair(), sim: runes.sim(), study: runes.lastStudy(),
       });
     }
     let m = url.pathname.match(/^\/api\/item\/(\d+)$/);
