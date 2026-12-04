@@ -443,3 +443,9 @@ button.rchip:hover { border-color: var(--accent); }
 .rchip.r2 { border-color: color-mix(in srgb, #4f8de0 75%, transparent); }
 .rchip.r3 { border-color: color-mix(in srgb, #b46be6 80%, transparent); }
 @media (max-width: 860px) { .av-grid { grid-template-columns: minmax(0, 1fr); } .av-hero { grid-template-columns: 1fr; justify-items: center; text-align: center; } .av-price, .av-range-l { justify-content: center; } }
+/* Avaliar: rarity factor */
+.av-rare { margin-top: 12px; border-color: color-mix(in srgb, var(--warn) 35%, var(--line)); }
+.av-rare.on { border-color: color-mix(in srgb, #b46be6 60%, var(--line)); background: linear-gradient(135deg, color-mix(in srgb, #b46be6 10%, transparent), var(--surface) 60%); }
+.av-rare-h { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 8px; }
+.av-gem { font-size: 22px; line-height: 1; color: #b46be6; text-shadow: 0 0 12px color-mix(in srgb, #b46be6 60%, transparent); }
+.av-rare-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }

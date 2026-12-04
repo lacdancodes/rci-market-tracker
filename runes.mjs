@@ -68,7 +68,7 @@ export function createRunes({ DATA, load, save, getItems, getListings, getDetail
       if (!(unitP >= 100)) continue;
       const end = l.status === 'VENDIDA' ? sales.get(l.id) : now;
       if (!end || end <= l.criadaEm) continue;
-      const f = fair({ ...l, qtd: l.quantidade, withSubs: true });
+      const f = fair({ ...l, qtd: l.quantidade, withSubs: true, rarity: false });
       const hz = baseHazard(l.itemId);
       if (!f || !hz) continue;
       const x = Math.log(unitP / f.value);
@@ -153,9 +153,9 @@ export function createRunes({ DATA, load, save, getItems, getListings, getDetail
       if (!subIdx.has(s)) subIdx.set(s, []);
       subIdx.get(s).push({ l, r: runeMap(l.opcoes), u: unit(l) });
     }
-    oppCache = null; tapeByItem = null; compIdx = null;
+    oppCache = null; tapeByItem = null; compIdx = null; rollIdx = null;
   }
-  let oppCache = null, tapeByItem = null, compIdx = null;
+  let oppCache = null, tapeByItem = null, compIdx = null, rollIdx = null;
   /* Comparable evidence per item: real sales (watch tape, vanished listings likely sold, your own sales; last 30 days)
      and current asks from item details. The per-slot model compresses high rune rolls (log1p, pooled across items),
      so for a top roll on a cheap base it can sit at a fraction of what that exact item and rune actually sell for. */
@@ -180,6 +180,42 @@ export function createRunes({ DATA, load, save, getItems, getListings, getDetail
       if (a.minha || a.status !== 'ATIVA' || !(a.opcoes || []).length) continue;
       get(d.itemId).asks.push({ unit: unit(a), ok: optKey(a.opcoes), r: runeMap(a.opcoes), refino: a.refino || 0, opcoes: a.opcoes, at: a.criadaEm, id: a.id, src: 'anúncio' });
     }
+  }
+  /* Rarity of rune rolls, per slot and stat: every roll in the latest study (asks) plus 30 days of seen sales, with
+     prices. A roll in the slot's top 1% that almost nobody has is a different market from ordinary copies (hats: ATQ
+     is +2 typically, +10 is the top 1%, the few +12..+18 ask 20-45M), and the model + "3x normal sales" cap miss it. */
+  function buildRolls() {
+    rollIdx = new Map();
+    const add = (itemId, opcoes, u, sale) => {
+      const slot = slotFor(itemId); if (!slot) return;
+      for (const [t, v] of Object.entries(runeMap(opcoes))) { const k = slot + '|' + t; let a = rollIdx.get(k); if (!a) rollIdx.set(k, (a = [])); a.push({ v, u, sale }); }
+    };
+    for (const l of latest?.listings || []) add(l.itemId, l.opcoes, unit(l), false);
+    const since = Date.now() - 30 * DAY, seen = new Set();
+    for (const t of getTape ? getTape() : []) {
+      if (!(t.opcoes || []).length || t.at < since) continue;
+      if (t.listingId) { if (seen.has(t.listingId)) continue; seen.add(t.listingId); }
+      add(t.itemId, t.opcoes, t.unit, true);
+    }
+    for (const a of rollIdx.values()) a.sort((x, y) => x.v - y.v);
+  }
+  const RARE = { 'único': 2.5, 'raríssimo': 1.8, 'raro': 1.35 };
+  function rarity(slot, opcoes) {
+    if (!rollIdx) buildRolls();
+    const out = [];
+    for (const [t, v] of Object.entries(runeMap(opcoes))) {
+      const a = rollIdx.get(slot + '|' + t); if (!a || a.length < 40) continue;
+      const p99 = a[Math.floor(0.99 * (a.length - 1))].v, med = a[a.length >> 1].v;
+      if (v < p99 || v < 2 * med || v < med + 3) continue;                  // only the real outliers
+      const ge = a.filter((x) => x.v >= v), top = a.filter((x) => x.v >= p99);
+      const tier = ge.length === 0 ? 'único' : ge.length <= 2 ? 'raríssimo' : ge.length <= 5 ? 'raro' : null;
+      if (!tier) continue;
+      const sold = top.filter((x) => x.sale).map((x) => x.u).sort((p, q) => p - q);
+      out.push({ stat: t, value: v, tier, mult: RARE[tier], seen: a.length, atLeast: ge.length, typical: med, top1: p99, max: a[a.length - 1].v,
+        topSales: sold.length, topSaleMed: sold.length ? Math.round(sold[sold.length >> 1]) : null,
+        examples: [...top].sort((p, q) => q.v - p.v || q.u - p.u).slice(0, 5).map((x) => ({ v: x.v, u: Math.round(x.u), sale: x.sale })) });
+    }
+    return out;
   }
   /* Same item, same rune types (no extras), each rune at least as strong, refine at least as high. */
   function comps(x) {
@@ -241,7 +277,7 @@ export function createRunes({ DATA, load, save, getItems, getListings, getDetail
     if (!f) return f;
     if (level.factor !== 1) { f.value *= level.factor; f.low *= level.factor; f.high *= level.factor; f.levelFactor = level.factor; }
     const cap = askCap.get(Number(x.itemId));
-    if (cap && f.value > cap) { const r = cap / f.value; f.value = cap; f.low *= r; f.high *= r; f.capped = true; }
+    if (cap && f.value > cap) { const r = cap / f.value; f.modelValue = f.modelValue || f.value; f.value = cap; f.low *= r; f.high *= r; f.capped = true; }
     f.weakSlot = (models[slot]?.n || 0) < 300;
     const real = realizedRef(x.itemId);
     if (real && f.value > 3 * real) { const r = (3 * real) / f.value; f.modelValue = f.modelValue || f.value; f.value *= r; f.low *= r; f.high *= r; f.bySales = real; }
@@ -275,6 +311,30 @@ export function createRunes({ DATA, load, save, getItems, getListings, getDetail
       if (cf != null && cf > f.value) { const r = cf / f.value; f.modelValue = f.modelValue || f.value; f.value = cf; f.low *= r; f.high *= r; f.byComps = { sales: c.sales.length, ref: cf }; if (!(sub && sub.adj <= cf)) delete f.bySubstitute; }
       f.confidence = c.sales.length >= 3 ? 'alta' : c.sales.length || c.asks.length ? 'média' : f.confidence === 'baixa' ? 'baixa' : 'média';
       if (!c.sales.length && !c.asks.length) f.modelOnly = true;
+      // rarity premium (sell side only: buying decisions pass rarity:false). Only when nobody sold this item with
+      // these runes or better: then the value is the uncapped model times the rarity multiplier, never above a
+      // cheaper copy someone already asks for (same item, equal-or-better runes) or an equivalent substitute, and
+      // at least ~70% of what top-1% rolls of this slot actually sold for.
+      if (x.rarity !== false) {
+        const rr = rarity(slot, x.opcoes);
+        if (rr.length) {
+          const mult = Math.min(4, rr.reduce((m, r) => m * r.mult, 1));
+          f.rarity = { runes: rr, mult, applied: false };
+          if (!c.sales.length) {
+            let uv = (f.modelValue || f.value) * mult;
+            const topRef = Math.max(0, ...rr.filter((r) => r.topSales >= 2).map((r) => r.topSaleMed));
+            if (topRef) uv = Math.max(uv, 0.7 * topRef);
+            if (c.asks.length) uv = Math.min(uv, c.asks[0]);
+            if (sub && !rr.some((r) => r.tier === 'único')) uv = Math.min(uv, Math.max(sub.adj, f.value));
+            if (uv > f.value * 1.05) {
+              const r = uv / f.value;
+              Object.assign(f.rarity, { applied: true, from: Math.round(f.value), topRef: topRef || null });
+              f.modelValue = f.modelValue || f.value; f.value = uv; f.low *= r; f.high *= r;
+              f.confidence = 'baixa';                    // a guess by construction: no sale to anchor it
+            }
+          }
+        }
+      }
     }
     return f;
   }
@@ -317,7 +377,7 @@ export function createRunes({ DATA, load, save, getItems, getListings, getDetail
         }
         // calibration samples use the model as it was before this study
         for (const [list, gotGone] of [[g.gone, 1], [g.stayed, 0]]) for (const l of list) {
-          const f = fair({ itemId, refino: l.refino, cartas: l.cartas, opcoes: l.opcoes, withSubs: false });
+          const f = fair({ itemId, refino: l.refino, cartas: l.cartas, opcoes: l.opcoes, withSubs: false, rarity: false });
           if (!f) continue;
           calibSamples.push({ x: Math.log(unit(l) / f.value), y: gotGone ? pSale : 0, days });
         }
@@ -433,7 +493,7 @@ export function createRunes({ DATA, load, save, getItems, getListings, getDetail
       return { slot, stats };
     },
     compsRaw(itemId) { if (!compIdx) buildComps(); const e = compIdx.get(Number(itemId)) || { sales: [], asks: [] }; const o = (c) => ({ unit: c.unit, refino: c.refino, opcoes: c.opcoes, at: c.at, src: c.src, id: c.id }); return { sales: e.sales.map(o), asks: e.asks.map(o) }; },
-    refresh() { refit(); oppCache = null; tapeByItem = null; compIdx = null; },
+    refresh() { refit(); oppCache = null; tapeByItem = null; compIdx = null; rollIdx = null; },
     baseHazard,
     sim() {
       if (calib?.assumed && level.k) return { ...calib, k: level.k, assumed: false, source: 'suas vendas', n: level.n, level };
@@ -461,7 +521,7 @@ export function createRunes({ DATA, load, save, getItems, getListings, getDetail
       for (const l of latest.listings) {
         const m0 = items[l.itemId + '|ZENY'] || {};
         if ((m0.vendas7Dias || 0) < 2) continue;            // only items that actually sell
-        const f = fair({ id: l.id, itemId: l.itemId, refino: l.refino, cartas: l.cartas, opcoes: l.opcoes });
+        const f = fair({ id: l.id, itemId: l.itemId, refino: l.refino, cartas: l.cartas, opcoes: l.opcoes, rarity: false });
         if (!f || f.confidence === 'baixa') continue;
         const u = unit(l), profit = f.value * FEE - u;
         if (profit < Math.max(5000, 0.25 * u)) continue;

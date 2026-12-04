@@ -539,7 +539,7 @@ function scanDeals(p, dry = false) {
       const cheapest = rivals.length ? Math.min(...rivals.map((r) => r.precoMinor)) : null;
       // value = the rune model (calibrated on real sales, capped by same-slot substitutes and 3x the item's real sales);
       // a cheaper equal-or-better rival only LOWERS it (a lone 10M ask is a wish, not evidence of value)
-      const f = runes.fair({ itemId: id, refino, cartas: l.cartas || [], opcoes: l.opcoes || [] });
+      const f = runes.fair({ itemId: id, refino, cartas: l.cartas || [], opcoes: l.opcoes || [], rarity: false });   // buying: no rarity premium
       if (!f || !(f.value > 0) || f.confidence === 'baixa') continue;
       const demand = runes.demand(f.slot, l.opcoes);
       if (demand != null && demand < (db.settings.lab?.minRuneDemand ?? DEAL.minDemand)) continue;               // runes nobody is buying right now
@@ -720,6 +720,7 @@ function estimate(p) {
   const value = Math.round((f && f.value) || it.menorUnitarioMinor || 0);
   const k = (v) => Math.round(v / 1000) + 'k';
   const how = !f ? 'menor preço do mercado (item sem runas)'
+    : f.rarity?.applied ? `runa rara: modelo ×${f.rarity.mult.toFixed(2).replace('.', ',')} (ninguém vendeu este item com runas assim)${f.rarity.topRef ? `, e rolagens top 1% do slot venderam por ~${k(f.rarity.topRef)}` : ''}`
     : f.byComps ? `${f.byComps.sales} venda(s) deste item com runas iguais ou melhores`
     : f.bySubstitute ? `limitado por ${f.bySubstitute.nome || 'outro item'} com runas iguais ou melhores mais barato`
     : f.capped ? 'limitado pelo anúncio mais barato do item'
@@ -744,6 +745,7 @@ function estimate(p) {
     parts: (f?.parts || []).map((x) => ({ stat: x.stat, value: x.value, pct: x.pct })),
     prices: { rapido: nice(value * (auto.sellStart ?? 0.85)), equilibrado: nice(value * 0.95), liquido: Math.round(nice(value * (auto.sellStart ?? 0.85)) * 0.95), belowMin: value < minL, min: minL },
     npc: db.npc[itemId] ? db.npc[itemId].price : null, salesPerDay: hz ? Math.round(hz.perDay * 10) / 10 : null,
+    rarity: f?.rarity || null,
     comps: rows, note: value < minL ? `vale menos que o seu mínimo de ${k(minL)}: o piloto mandaria para o NPC` : null,
   };
 }

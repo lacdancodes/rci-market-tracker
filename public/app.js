@@ -1756,6 +1756,13 @@
             ${r.note ? `<div class="note" style="margin:8px 0 0">⚠ ${esc(r.note)}</div>` : ''}
           </div>
         </div>
+        ${r.rarity ? `<div class="card av-rare ${r.rarity.applied ? 'on' : ''}">
+          <div class="av-rare-h"><span class="av-gem" aria-hidden="true">◆</span><div><b>${r.rarity.applied ? `Fator raridade ×${r.rarity.mult.toFixed(2).replace('.', ',')}` : 'Rolagem rara'}</b>
+            <div class="muted small">${r.rarity.applied ? `subiu de ${zs(r.rarity.from)} para ${zs(r.value)}: ninguém vendeu este item com runas assim, então o modelo comum subestima. É um palpite: anuncie alto e deixe o piloto baixar devagar.` : 'já há vendas deste item com runas iguais ou melhores, então o preço segue essas vendas.'}</div></div></div>
+          ${r.rarity.runes.map((x) => `<div class="av-rare-row"><span class="chip ${x.tier === 'único' ? 'bad' : 'warn'}">${esc(x.tier)}</span>
+            <span><b>${esc(x.stat)} ${x.value}</b> <span class="muted small">· comum ${x.typical} · top 1% a partir de ${x.top1} · maior visto ${x.max} · ${x.atLeast ? `${x.atLeast} de ${x.seen} cópias do slot com ${x.value}+` : `nenhuma das ${x.seen} cópias do slot chega a ${x.value}`}</span></span>
+            ${x.examples.length ? `<span class="small">${x.examples.map((e) => `<span class="rchip" title="${e.sale ? 'venda' : 'anúncio'}">${esc(x.stat)} ${e.v} · ${zs(e.u)}${e.sale ? ' ✓' : ''}</span>`).join('')}</span>` : ''}</div>`).join('')}
+        </div>` : ''}
         <div class="ph-kpis" style="margin:12px 0">
           ${tile('Venda rápida', zs(r.prices.rapido), 'preço do piloto (~2 dias)')}
           ${tile('Equilibrado', zs(r.prices.equilibrado), '95% do valor')}
