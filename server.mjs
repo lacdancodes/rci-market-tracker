@@ -1244,7 +1244,9 @@ function altPlan(p, cfg) {
   const plan = actions.slice(0, Math.max(0, writesLeft));
   lastPlanAlt = plan; save('lastplan-alt', plan);
   autoLog({ kind: cfg.dry ? 'simulado' : 'plano', acct: 'alt', actions: plan.map(({ type, nome, from, to, why }) => ({ type, nome, from, to, why })) });
-  return { on: true, dry: !!cfg.dry, role: 'alt', actions: plan, budget: lb, soonMin: !cfg.dry && (relistAlt.length || plan.some((a) => a.type === 'reprice')) ? 3 : 0 };
+  return { on: true, dry: !!cfg.dry, role: 'alt', actions: plan, budget: lb, soonMin: !cfg.dry && (relistAlt.length || plan.some((a) => a.type === 'reprice') || waitingAlt.length
+    // pieces still to arrive by trade, or bought and not yet in the bag: look again in ~3 min instead of ~30
+    || Object.values(db.trades).some((t) => t.transfer && t.transfer.state === 'pedido')) ? 3 : 0 };
 }
 
 /* The game tab asks who it is (main / conta 2 / off) once it has the session. */
