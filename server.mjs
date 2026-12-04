@@ -296,6 +296,18 @@ function linkTrades(at = Date.now(), acct = 'main') {
       if (ev) { t.status = 'vendido'; t.soldAt = ev.em; t.net = ev.valorMinor ?? t.net; t.profit = t.net - t.buyPrice; }
     }
   }
+  // A position whose listing was cancelled (a price change) and never came back: the relist failed for good (limit of
+  // 100 listings/24 h) or the game tab was closed between the cancel and the relist. It is in the bag, off sale: list it
+  // again (or, with conta 2 and main at its limit, ask for the trade). (2026-12-04: Claymore, Tridente and Anel de
+  // Diamante sat cancelled for hours, still marked "anunciado".) Not while a relist of it is still being retried.
+  const relisting = new Set(Object.values(db.relist).filter((e) => (e.tries || 0) < 12 && e.tradeId).map((e) => e.tradeId));
+  for (const t of mineT) {
+    if (t.status !== 'anunciado' || !t.newListingId || relisting.has(t.id)) continue;
+    const l = LS[t.newListingId];
+    if (!l || l.status !== 'CANCELADA') continue;
+    Object.assign(t, { status: 'comprado', prevListingId: t.newListingId, newListingId: null, note: 'Anúncio cancelado num ajuste e não voltou: na mochila, anunciar de novo' });
+    delete t.listTries; delete t.listTriedAt;
+  }
 }
 
 /* Watch-mode sales: one row per item-sale event; `listing` (when present) is the exact listing that sold, with its runes. */
@@ -884,7 +896,7 @@ function autoPlan(p) {
   const lb = listBudget('main');
   const isAsked = (t) => t.transfer && t.transfer.state === 'pedido';
   const relistMain = Object.values(db.relist).filter((e) => acctOfT(e) === 'main' && (e.tries || 0) < 12);
-  const waitingMain = Object.values(db.trades).filter((t) => t.auto && isMainT(t) && t.status === 'comprado' && !isAsked(t));
+  const waitingMain = Object.values(db.trades).filter((t) => (t.auto || t.prevListingId) && isMainT(t) && t.status === 'comprado' && !isAsked(t));
   let room = lb.left - relistMain.length - waitingMain.length;
   const spare = () => room > M.reserve;
   const cheapestFor = (x) => {
