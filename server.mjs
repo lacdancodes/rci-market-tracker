@@ -1062,11 +1062,12 @@ function autoPlan(p) {
     const todays = T.filter((t) => t.auto && isMainT(t) && !t.transfer && t.openedAt >= d0.getTime() && t.status !== 'falhou');
     let buys = todays.length, spent = todays.reduce((a, t) => a + (t.buyPrice || 0), 0);
     const fresh = db.deals.list.filter((d) => d.status === 'aberta' && now - d.at < 30 * 60000).sort((a, b) => b.score - a.score);
-    // with conta 2 online, main keeps the pricier pieces (fewer listings per zeny) and leaves the rest to it
-    const bandMin = multiOn && altOnline() ? M.mainMin : 0;
+    // main buys only pieces that resell for mainMin or more, always: cheaper deals are conta 2's, even when conta 2 is
+    // away (2026-12-04: a "conta 2 offline for 2 h -> main buys everything" fallback bought 12 pieces of 0.4-1.7M)
+    const bandMin = multiOn ? M.mainMin : 0;
     for (const d of fresh) {
       if (buys >= cfg.maxBuysDay || free <= 0 || positions >= lab.maxPositions || !spare()) break;
-      if (d.kind === 'gear' && (d.resale || 0) < bandMin) continue;
+      if ((d.kind === 'gear' ? d.resale || 0 : (d.resale || 0) * (d.qty || 1)) < bandMin) continue;   // stacks too
       const cost = d.kind === 'fung' ? d.cost : d.price;
       if (!(cost > 0) || cost > lab.maxPerItem || used + cost > lab.budget || spent + cost > cfg.maxSpendDay) continue;
       if (T.some((t) => t.listingId === d.id)) continue;
@@ -1267,6 +1268,8 @@ function poll(p) {
   const acct = role === 'alt' ? 'alt' : 'main';
   if (Array.isArray(p.events) && p.events.length) ingestMine({ at: Date.now(), listings: [], events: p.events, complete: false }, acct);
   if (acct === 'alt') { db.alt.seenAt = Date.now(); if (p.zeny != null) db.alt.zeny = Number(p.zeny) || 0; save('alt', db.alt); }
+  if (acct === 'main' && multiCfg().on && db.alt.seenAt && Date.now() - db.alt.seenAt > 30 * 60000)
+    pushAlert('main', 'conta2', `⚠ A conta 2 está sem contato desde ${new Date(db.alt.seenAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}: abra o Mercado na aba dela (sessão ociosa) ou clique no RCI Sync lá. Enquanto isso ela não compra nem ajusta preços.`, 'altoff|' + db.alt.seenAt);
   const seen = (db.alerts.seen ||= {}), key = String(p.acct ?? 'main'), since = seen[key] || Date.now() - 15 * 60000;
   const alerts = db.alerts.list.filter((a) => a.at > since).reverse().map(({ at, acct: a, kind, text }) => ({ at, acct: a, kind, text }));
   seen[key] = Date.now(); save('alerts', db.alerts);
