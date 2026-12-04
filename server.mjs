@@ -42,7 +42,7 @@ function save(n, v) {
 
 const DEFAULT_SETTINGS = { delayMs: 350, perPage: 100, deepLimit: 60, deepSold: true, scanMail: false, runeStudy: true, runeStudyHours: 20, watchMin: 60, watch: {}, launchDate: '2026-11-20',
   scanMin: 10, scanGear: 8, netBudget: 150, bag: { listMin: 150000, npcMax: 40000 },
-  auto: { on: false, dry: true, fast: true, sellStart: 0.85, sellDrop: 0.12, maxStep: 0.3, raise: true, buyMinRoi: 0.9, everyMin: 75, maxReprice: 4, maxList: 4, maxDay: 60, minNet: 150000, keepFree: 2, autoBuy: true, maxBuysDay: 6, maxSpendDay: 1500000 },
+  auto: { on: false, dry: true, fast: true, sellStart: 0.85, sellDrop: 0.12, maxStep: 0.3, raise: true, buyMinRoi: 0.9, everyMin: 75, maxReprice: 4, maxList: 4, maxDay: 60, minNet: 150000, keepFree: 2, autoBuy: true, maxBuysDay: 6, maxSpendDay: 1500000, maxWaiting: 2 },
   lab: { budget: 1000000, maxPositions: 5, maxPerItem: 250000, minSellThrough: 0.3, minMarginPct: 25, maxAgeHours: 24, minRuneDemand: 0.4 },
   // second account ("conta 2"): its own listing slots. Main keeps the pricier deals (resale >= mainMin), the alt buys
   // resale altMin..altMax with its own zeny; main pieces it cannot list (100 new listings / 24 h) are asked to be traded over.
@@ -1065,8 +1065,14 @@ function autoPlan(p) {
     // main buys only pieces that resell for mainMin or more, always: cheaper deals are conta 2's, even when conta 2 is
     // away (2026-12-04: a "conta 2 offline for 2 h -> main buys everything" fallback bought 12 pieces of 0.4-1.7M)
     const bandMin = multiOn ? M.mainMin : 0;
+    /* Only buy what can go on sale: pieces bought and not on the market yet (waiting) may be at most the free market
+       slots, or maxWaiting (2) when the slots are full. (2026-12-04, user: "we can have a couple items waiting, but we
+       can't keep buying indefinitely") */
+    const slotsMain = 50 - mine.length - (cfg.keepFree ?? 2);
+    let waitN = waitingMain.length;
+    const canWait = () => waitN < Math.max(cfg.maxWaiting ?? 2, slotsMain);
     for (const d of fresh) {
-      if (buys >= cfg.maxBuysDay || free <= 0 || positions >= lab.maxPositions || !spare()) break;
+      if (buys >= cfg.maxBuysDay || free <= 0 || positions >= lab.maxPositions || !spare() || !canWait()) break;
       if ((d.kind === 'gear' ? d.resale || 0 : (d.resale || 0) * (d.qty || 1)) < bandMin) continue;   // stacks too
       const cost = d.kind === 'fung' ? d.cost : d.price;
       if (!(cost > 0) || cost > lab.maxPerItem || used + cost > lab.budget || spent + cost > cfg.maxSpendDay) continue;
@@ -1083,7 +1089,7 @@ function autoPlan(p) {
         listings: d.kind === 'fung' ? d.listings.map((a) => ({ id: a.id, unit: a.unit, qtd: a.qtd })) : [{ id: d.id, unit: d.price, qtd: 1 }], qty, from: cost, to: d.resale,
         why: d.kind === 'fung' ? `${qty} un. 10%+ abaixo da média de 3 dias` : `oferta ${d.tier}: lucro ~${d.profit}` });
       if (!cfg.dry) d.status = 'comprando';
-      buys++; spent += cost; used += cost; positions++; free--; room--;
+      buys++; spent += cost; used += cost; positions++; free--; room--; waitN++;
     }
     if (!cfg.dry && actions.some((a) => a.type === 'buy')) { save('trades', db.trades); save('deals', db.deals); }
   }
@@ -1224,9 +1230,12 @@ function altPlan(p, cfg) {
     let wallet = (db.alt.zeny || 0) - M.altKeepZeny;
     const free0 = 50 - mine.length - M.reserve;
     let free = free0;
+    // waiting for conta 2's market: its own unlisted buys plus the pieces main asked to trade over
+    let waitN = waitingAlt.length + Object.values(db.trades).filter((t) => t.transfer && t.transfer.state === 'pedido' && acctOfT(t) === 'main').length;
+    const canWait = () => waitN < Math.max(cfg.maxWaiting ?? 2, free0);
     const fresh = db.deals.list.filter((d) => d.status === 'aberta' && d.kind === 'gear' && now - d.at < 30 * 60000 && d.resale >= M.altMin && d.resale < M.altMax).sort((a, b) => b.score - a.score);
     for (const d of fresh) {
-      if (buys >= M.altMaxBuysDay || free <= 0 || positions >= lab.maxPositions || !spare()) break;
+      if (buys >= M.altMaxBuysDay || free <= 0 || positions >= lab.maxPositions || !spare() || !canWait()) break;
       const cost = d.price;
       if (!(cost > 0) || cost > M.altMaxPerItem || cost > wallet || used + cost > lab.budget) continue;
       if (T.some((t) => t.listingId === d.id)) continue;
@@ -1239,7 +1248,7 @@ function altPlan(p, cfg) {
       actions.push({ type: 'buy', tradeId: cfg.dry ? null : id, kind: 'gear', itemId: d.itemId, nome: d.nome, refino: d.refino || 0, opcoes: d.opcoes || [], cartas: d.cartas || [],
         listings: [{ id: d.id, unit: d.price, qtd: 1 }], qty: 1, from: cost, to: d.resale, why: `oferta ${d.tier}: lucro ~${d.profit} (conta 2)` });
       if (!cfg.dry) d.status = 'comprando';
-      buys++; used += cost; wallet -= cost; positions++; free--; room--;
+      buys++; used += cost; wallet -= cost; positions++; free--; room--; waitN++;
     }
     if (!cfg.dry && actions.some((a) => a.type === 'buy')) { save('trades', db.trades); save('deals', db.deals); }
   }
