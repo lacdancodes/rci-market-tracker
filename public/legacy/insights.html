@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market Insights</title>
+<style>
+:root{
+  color-scheme:light;
+  --bg:#f4f3ef;--surface:#fcfcfb;--surface-2:#f0efea;--line:#e2e0d8;--grid:#ebe9e2;
+  --text:#0b0b0b;--text-2:#52514e;--muted:#86847d;--accent:#9a6b00;
+  --s1:#2a78d6;--s2:#eb6834;--s3:#1baf7a;--s4:#eda100;
+  --good:#0f7a3a;--bad:#c23b3b;--sel:#2a78d614;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#121211;--surface:#1a1a19;--surface-2:#222220;--line:#2f2f2c;--grid:#262624;
+    --text:#f0efec;--text-2:#c3c2b7;--muted:#8d8b83;--accent:#e7c46a;
+    --s1:#3987e5;--s2:#d95926;--s3:#199e70;--s4:#c98500;
+    --good:#4cc47a;--bad:#e66767;--sel:#3987e522;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#121211;--surface:#1a1a19;--surface-2:#222220;--line:#2f2f2c;--grid:#262624;
+  --text:#f0efec;--text-2:#c3c2b7;--muted:#8d8b83;--accent:#e7c46a;
+  --s1:#3987e5;--s2:#d95926;--s3:#199e70;--s4:#c98500;
+  --good:#4cc47a;--bad:#e66767;--sel:#3987e522;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:16px 24px;border-bottom:1px solid var(--line);background:var(--surface);position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0;font-weight:650}
+header .sub{color:var(--muted);font-size:12px}
+nav{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+nav button,.seg button{background:transparent;border:1px solid var(--line);color:var(--text-2);border-radius:8px;padding:5px 12px;cursor:pointer;font:inherit;font-size:13px}
+nav button.on,.seg button.on{background:var(--text);color:var(--surface);border-color:var(--text)}
+main{max-width:1280px;margin:0 auto;padding:20px 24px 60px}
+section{display:none}section.on{display:block}
+.row{display:grid;gap:16px;margin-bottom:16px}
+.r4{grid-template-columns:repeat(4,1fr)}.r2{grid-template-columns:1fr 1fr}.r3{grid-template-columns:2fr 1fr}
+@media (max-width:900px){.r4{grid-template-columns:1fr 1fr}.r2,.r3{grid-template-columns:1fr}main{padding:16px}header{padding:12px 16px}}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.card h2{font-size:14px;margin:0 0 2px;font-weight:650}
+.card .hint{color:var(--muted);font-size:12px;margin:0 0 12px}
+.tile .k{color:var(--muted);font-size:12px}
+.tile .v{font-size:26px;font-weight:650;letter-spacing:-.01em;margin-top:2px;font-variant-numeric:tabular-nums}
+.tile .s{color:var(--text-2);font-size:12px}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.controls label{font-size:12px;color:var(--text-2);display:flex;gap:6px;align-items:center}
+select,input[type=search],input[type=number]{background:var(--surface-2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:5px 8px;font:inherit;font-size:13px}
+.seg{display:inline-flex;gap:2px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--text-2);margin-bottom:6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+svg{display:block;width:100%;overflow:visible}
+svg text{fill:var(--text-2);font-size:11px;font-family:inherit}
+svg .lbl{fill:var(--text);font-size:12px}
+svg .grid{stroke:var(--grid)}
+svg .axis{stroke:var(--line)}
+.hit{fill:transparent;cursor:default}
+.tip{position:fixed;pointer-events:none;background:var(--surface);color:var(--text);border:1px solid var(--line);box-shadow:0 6px 24px #0003;border-radius:8px;padding:8px 10px;font-size:12px;max-width:320px;z-index:20;display:none}
+.tip b{display:block;margin-bottom:2px}
+.tip .m{color:var(--text-2)}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+th{text-align:left;font-weight:600;color:var(--text-2);font-size:12px;padding:6px 8px;border-bottom:1px solid var(--line);cursor:pointer;white-space:nowrap;user-select:none}
+th.num,td.num{text-align:right}
+td{padding:6px 8px;border-bottom:1px solid var(--grid);vertical-align:middle}
+tr:hover td{background:var(--sel)}
+td img{width:22px;height:22px;vertical-align:middle;margin-right:6px;image-rendering:pixelated}
+.tw{max-height:560px;overflow:auto}
+.chip{display:inline-block;font-size:11px;padding:0 7px;border-radius:9px;border:1px solid var(--line);color:var(--text-2)}
+.chip.good{color:var(--good);border-color:currentColor}.chip.bad{color:var(--bad);border-color:currentColor}
+.below{color:var(--muted)}
+.note{font-size:12px;color:var(--text-2);background:var(--surface-2);border-radius:8px;padding:8px 10px;margin-top:10px}
+.empty{color:var(--muted);padding:24px;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Market Insights</h1><div class="sub" id="sub">carregando…</div></div>
+  <nav id="nav">
+    <button data-v="geral" class="on">Visão geral</button>
+    <button data-v="vende">O que vende</button>
+    <button data-v="runas">Estudo de runas</button>
+    <button data-v="trades">Meus trades</button>
+    <button data-v="infla">Inflação</button>
+  </nav>
+</header>
+<main>
+  <section id="v-geral" class="on">
+    <div class="row r4" id="kpis"></div>
+    <div class="row r2">
+      <div class="card"><h2>Vendas por faixa de preço</h2><p class="hint">Vendas de equipamento detectadas nos últimos 14 dias. Seu mínimo de mercado está marcado.</p><div id="bandsN"></div></div>
+      <div class="card"><h2>Zeny movimentado por faixa</h2><p class="hint">Onde o dinheiro realmente está.</p><div id="bandsZ"></div></div>
+    </div>
+    <div class="card"><h2>Zeny vendido por dia</h2><p class="hint">Vendas detectadas, separadas pelo seu mínimo de mercado.</p><div class="legend" id="dayLeg"></div><div id="days"></div></div>
+  </section>
+
+  <section id="v-vende">
+    <div class="card" style="margin-bottom:16px">
+      <div class="controls">
+        <input type="search" id="q" placeholder="Buscar item…">
+        <select id="cat"><option value="">Todas as categorias</option></select>
+        <span class="seg" id="metric"><button data-m="turnover" class="on">Zeny/7d</button><button data-m="sold7">Vendas/7d</button><button data-m="sellThrough">Giro</button></span>
+        <label><input type="checkbox" id="only400" checked> só média ≥ <span id="minLbl">400k</span></label>
+      </div>
+      <h2 id="topTitle">Top 15</h2><p class="hint" id="topHint"></p>
+      <div id="top"></div>
+    </div>
+    <div class="card"><h2>Todos os itens</h2><p class="hint">Clique no cabeçalho para ordenar. Giro = vendas ÷ (vendas + anúncios): quanto maior, mais rápido vende.</p><div class="tw" id="tbl"></div></div>
+  </section>
+
+  <section id="v-runas">
+    <div class="card" style="margin-bottom:16px">
+      <div class="controls"><label>Tipo de equipamento <select id="slot"></select></label><span class="sub" id="slotInfo" style="font-size:12px;color:var(--muted)"></span></div>
+    </div>
+    <div class="row r2">
+      <div class="card"><h2>Quanto cada runa soma ao preço</h2><p class="hint">Prêmio sobre o item sem runas, no valor típico e num valor alto (top 10%) da runa. Modelo de anúncios.</p><div class="legend"><span><i style="background:var(--s1)"></i>valor típico</span><span><i style="background:var(--s2)"></i>valor alto (top 10%)</span></div><div id="prem"></div></div>
+      <div class="card"><h2>Preço de venda por nº de runas</h2><p class="hint">Mediana das vendas reais (14 dias). Mais runas = mais caro?</p><div id="count"></div></div>
+    </div>
+    <div class="row r2">
+      <div class="card"><h2>Runas nos itens vendidos acima do mínimo</h2><p class="hint">Quais runas aparecem em vendas ≥ <span class="minL">400k</span> vs abaixo.</p><div class="legend"><span><i style="background:var(--s1)"></i>vendas ≥ mínimo</span><span><i style="background:var(--s4)"></i>vendas abaixo</span></div><div id="statSold"></div></div>
+      <div class="card"><h2>Vendas mais caras com runas</h2><p class="hint">As 25 maiores vendas detectadas deste tipo.</p><div class="tw" id="bigSales" style="max-height:420px"></div></div>
+    </div>
+  </section>
+
+  <section id="v-trades">
+    <div class="row r4" id="tk"></div>
+    <div class="card"><h2>Posições</h2><p class="hint">Compras do laboratório e do piloto automático.</p><div class="tw" id="ttbl"></div></div>
+  </section>
+
+  <section id="v-infla">
+    <div class="row r4" id="ik"></div>
+    <div class="card" style="margin-bottom:16px"><h2>Índice de preços em zeny</h2><p class="hint">Quanto custam os MESMOS itens de um dia para o outro (mediana das variações por item, encadeada). 100 = primeiro dia com dados suficientes. Acima de 100 = seu zeny compra menos (inflação); abaixo = compra mais.</p><div class="legend" id="ileg"></div><div id="iline"></div><div class="note" id="inote"></div></div>
+    <div class="row r2">
+      <div class="card"><h2>Moeda de MVP</h2><p class="hint">Preço médio por dia. O item mais usado como "reserva de valor".</p><div id="icoin"></div></div>
+      <div class="card"><h2>Dia a dia</h2><p class="hint">Variação diária de cada índice e quantos itens entraram na conta (n). Dias com poucos itens (*) repetem o valor anterior.</p><div class="tw" id="itbl" style="max-height:340px"></div></div>
+    </div>
+  </section>
+</main>
+<div class="tip" id="tip"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const z = (n) => n == null || !isFinite(n) ? '–' : Math.abs(n) >= 1e9 ? (n / 1e9).toFixed(1).replace('.0', '') + 'B' : Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(Math.abs(n) >= 1e8 ? 0 : 1).replace('.0', '') + 'M' : Math.abs(n) >= 1e3 ? Math.round(n / 1e3) + 'k' : String(Math.round(n));
+const zFull = (n) => n == null ? '–' : Math.round(n).toLocaleString('pt-BR') + ' z';
+const pct = (x) => x == null || !isFinite(x) ? '–' : (x >= 0 ? '+' : '') + Math.round(x * 100) + '%';
+const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const CAT = { armas: 'Armas', armaduras: 'Armaduras', acessorios: 'Acessórios', cartas: 'Cartas', consumiveis: 'Consumíveis', materiais: 'Materiais', visuais: 'Visuais' };
+const cssv = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+let D = null, MIN = 400000;
+
+/* ---------- tooltip ---------- */
+const tip = $('#tip');
+function showTip(e, html) { tip.innerHTML = html; tip.style.display = 'block'; const w = tip.offsetWidth, h = tip.offsetHeight; let x = e.clientX + 14, y = e.clientY + 14; if (x + w > innerWidth - 8) x = e.clientX - w - 14; if (y + h > innerHeight - 8) y = e.clientY - h - 14; tip.style.left = x + 'px'; tip.style.top = y + 'px'; }
+const hideTip = () => (tip.style.display = 'none');
+function wire(el) { el.querySelectorAll('[data-tip]').forEach((n) => { n.onmousemove = (e) => showTip(e, n.dataset.tip); n.onmouseleave = hideTip; }); }
+
+/* ---------- charts (inline SVG) ---------- */
+// horizontal bars, one or two series; rows: {label, values:[...], tip, dim}
+function hbars(el, rows, { colors = ['var(--s1)'], fmt = z, labelW = 170, barH = 18, gap = 2 } = {}) {
+  if (!rows.length) { el.innerHTML = '<div class="empty">Sem dados.</div>'; return; }
+  const W = Math.max(320, el.clientWidth || 600), nS = colors.length, rowH = nS * barH + (nS - 1) * gap + 10;
+  const max = Math.max(...rows.flatMap((r) => r.values)) || 1, x0 = labelW, x1 = W - 56, H = rows.length * rowH;
+  const sx = (v) => ((x1 - x0) * Math.max(0, v)) / max;
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}">`;
+  rows.forEach((r, i) => {
+    const y = i * rowH;
+    s += `<text class="lbl" x="${x0 - 8}" y="${y + rowH / 2}" text-anchor="end" dominant-baseline="middle" ${r.dim ? 'opacity=".55"' : ''}>${esc(r.label.length > 26 ? r.label.slice(0, 25) + '…' : r.label)}</text>`;
+    r.values.forEach((v, k) => {
+      const by = y + 5 + k * (barH + gap), w = sx(v);
+      s += `<path d="M${x0},${by} h${Math.max(0, w - 4)} a4,4 0 0 1 4,4 v${barH - 8} a4,4 0 0 1 -4,4 h-${Math.max(0, w - 4)} z" fill="${colors[k]}" ${r.dim ? 'opacity=".45"' : ''}/>`;
+      if (nS === 1 || k === 0) s += `<text x="${x0 + w + 6}" y="${by + barH / 2}" dominant-baseline="middle">${fmt(v)}</text>`;
+    });
+    s += `<rect class="hit" x="0" y="${y}" width="${W}" height="${rowH}" data-tip="${esc(r.tip || '')}"/>`;
+  });
+  el.innerHTML = s + '</svg>'; wire(el);
+}
+// vertical bars (categories) with an optional threshold index (bars at/after it are "above minimum")
+function vbars(el, rows, { fmt = z, H = 220, colorFor = () => 'var(--s1)' } = {}) {
+  const W = Math.max(300, el.clientWidth || 500), pad = { l: 44, r: 8, t: 18, b: 34 }, n = rows.length;
+  const max = Math.max(...rows.map((r) => r.v)) || 1, bw = (W - pad.l - pad.r) / n, ih = H - pad.t - pad.b;
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}">`;
+  for (let g = 0; g <= 4; g++) { const y = pad.t + ih - (ih * g) / 4; s += `<line class="grid" x1="${pad.l}" x2="${W - pad.r}" y1="${y}" y2="${y}"/><text x="${pad.l - 6}" y="${y}" text-anchor="end" dominant-baseline="middle">${fmt((max * g) / 4)}</text>`; }
+  rows.forEach((r, i) => {
+    const h = (ih * r.v) / max, x = pad.l + i * bw + 6, w = bw - 12, y = pad.t + ih - h;
+    s += `<path d="M${x},${pad.t + ih} v-${Math.max(0, h - 4)} a4,4 0 0 1 4,-4 h${w - 8} a4,4 0 0 1 4,4 v${Math.max(0, h - 4)} z" fill="${colorFor(r, i)}"/>`;
+    s += `<text class="lbl" x="${x + w / 2}" y="${y - 6}" text-anchor="middle">${fmt(r.v)}</text>`;
+    s += `<text x="${x + w / 2}" y="${H - pad.b + 16}" text-anchor="middle">${esc(r.label)}</text>`;
+    s += `<rect class="hit" x="${pad.l + i * bw}" y="${pad.t}" width="${bw}" height="${ih + 20}" data-tip="${esc(r.tip || '')}"/>`;
+  });
+  el.innerHTML = s + '</svg>'; wire(el);
+}
+// stacked daily columns (2 series)
+function stackDays(el, days, keys, colors, labels) {
+  const W = Math.max(320, el.clientWidth || 800), H = 240, pad = { l: 48, r: 8, t: 12, b: 30 }, n = days.length, ih = H - pad.t - pad.b;
+  const max = Math.max(...days.map((d) => keys.reduce((a, k) => a + d[k], 0))) || 1, bw = (W - pad.l - pad.r) / n;
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}">`;
+  for (let g = 0; g <= 4; g++) { const y = pad.t + ih - (ih * g) / 4; s += `<line class="grid" x1="${pad.l}" x2="${W - pad.r}" y1="${y}" y2="${y}"/><text x="${pad.l - 6}" y="${y}" text-anchor="end" dominant-baseline="middle">${z((max * g) / 4)}</text>`; }
+  days.forEach((d, i) => {
+    let acc = 0; const x = pad.l + i * bw + Math.min(6, bw * 0.15), w = bw - 2 * Math.min(6, bw * 0.15);
+    keys.forEach((k, j) => {
+      const h = (ih * d[k]) / max; if (h <= 0) return;
+      const y = pad.t + ih - acc - h; acc += h;
+      s += `<rect x="${x}" y="${y + (j ? 0 : 0)}" width="${w}" height="${Math.max(0, h - 2)}" rx="${j === keys.length - 1 ? 3 : 0}" fill="${colors[j]}"/>`;
+    });
+    if (n <= 16 || i % 2 === 0) s += `<text x="${x + w / 2}" y="${H - pad.b + 16}" text-anchor="middle">${d.day.slice(8)}/${d.day.slice(5, 7)}</text>`;
+    s += `<rect class="hit" x="${pad.l + i * bw}" y="${pad.t}" width="${bw}" height="${ih}" data-tip="${esc(`<b>${d.day.split('-').reverse().join('/')}</b>` + keys.map((k, j) => `<span class="m">${labels[j]}:</span> ${zFull(d[k])}`).join('<br>') + `<br><span class="m">${d.n} vendas</span>`)}"/>`;
+  });
+  el.innerHTML = s + '</svg>'; wire(el);
+}
+
+/* ---------- views ---------- */
+const BANDS = () => [
+  { label: '< 100k', lo: 0, hi: 1e5 }, { label: '100–' + z(MIN), lo: 1e5, hi: MIN }, { label: z(MIN) + '–1M', lo: MIN, hi: 1e6 }, { label: '1–3M', lo: 1e6, hi: 3e6 }, { label: '3M+', lo: 3e6, hi: Infinity }];
+const gear = () => D.tape.filter((t) => ['armas', 'armaduras', 'acessorios'].includes(t.cat));
+
+function renderGeral() {
+  const g = gear(), tot = g.reduce((a, t) => a + t.unit * t.count, 0), above = g.filter((t) => t.unit >= MIN), zAbove = above.reduce((a, t) => a + t.unit * t.count, 0);
+  const vol7 = D.items.reduce((a, i) => a + i.turnover, 0), days = new Set(g.map((t) => new Date(t.at).toISOString().slice(0, 10))).size || 1;
+  $('#kpis').innerHTML = [
+    ['Movimento do mercado (7d)', z(vol7), `${D.items.length} itens com venda`],
+    ['Vendas de equipamento detectadas', g.length.toLocaleString('pt-BR'), `${days} dias · ~${Math.round(g.length / days)}/dia`],
+    [`Vendas ≥ ${z(MIN)}`, Math.round((above.length / (g.length || 1)) * 100) + '%', `${above.length} vendas`],
+    [`Zeny em vendas ≥ ${z(MIN)}`, Math.round((zAbove / (tot || 1)) * 100) + '%', `${z(zAbove)} de ${z(tot)}`],
+  ].map(([k, v, s]) => `<div class="card tile"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+  const B = BANDS().map((b) => { const xs = g.filter((t) => t.unit >= b.lo && t.unit < b.hi); return { ...b, n: xs.length, zz: xs.reduce((a, t) => a + t.unit * t.count, 0) }; });
+  const col = (r) => (r.lo >= MIN ? 'var(--s1)' : 'var(--s4)');
+  vbars($('#bandsN'), B.map((b) => ({ label: b.label, v: b.n, lo: b.lo, tip: `<b>${b.label}</b>${b.n} vendas (${Math.round((b.n / (g.length || 1)) * 100)}%)` })), { fmt: (v) => Math.round(v).toLocaleString('pt-BR'), colorFor: col });
+  vbars($('#bandsZ'), B.map((b) => ({ label: b.label, v: b.zz, lo: b.lo, tip: `<b>${b.label}</b>${zFull(b.zz)} (${Math.round((b.zz / (tot || 1)) * 100)}% do zeny)` })), { colorFor: col });
+  const byDay = new Map();
+  for (const t of g) { const d = new Date(t.at).toISOString().slice(0, 10); const o = byDay.get(d) || { day: d, hi: 0, lo: 0, n: 0 }; o[t.unit >= MIN ? 'hi' : 'lo'] += t.unit * t.count; o.n++; byDay.set(d, o); }
+  const ds = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
+  const labs = [`vendas ≥ ${z(MIN)}`, `vendas < ${z(MIN)}`];
+  $('#dayLeg').innerHTML = `<span><i style="background:var(--s1)"></i>${labs[0]}</span><span><i style="background:var(--s4)"></i>${labs[1]}</span>`;
+  stackDays($('#days'), ds, ['hi', 'lo'], ['var(--s1)', 'var(--s4)'], labs);
+}
+
+let sortK = 'turnover', sortDir = -1;
+function renderVende() {
+  const q = $('#q').value.trim().toLowerCase(), cat = $('#cat').value, only = $('#only400').checked, m = document.querySelector('#metric .on').dataset.m;
+  let xs = D.items.filter((i) => (!q || i.nome.toLowerCase().includes(q)) && (!cat || i.cat === cat));
+  const kept = only ? xs.filter((i) => i.avg7 >= MIN) : xs;
+  const M = { turnover: ['Zeny movimentado (7d)', z], sold7: ['Vendas (7d)', (v) => Math.round(v)], sellThrough: ['Giro', (v) => Math.round(v * 100) + '%'] }[m];
+  const top = [...kept].filter((i) => m !== 'sellThrough' || i.sold7 >= 5).sort((a, b) => b[m] - a[m]).slice(0, 15);
+  $('#topTitle').textContent = `Top 15 por ${M[0].toLowerCase()}`;
+  $('#topHint').textContent = (only ? `Média de venda ≥ ${z(MIN)}. ` : '') + (m === 'sellThrough' ? 'Só itens com 5+ vendas na semana.' : '') + ` ${kept.length} itens no filtro.`;
+  hbars($('#top'), top.map((i) => ({ label: i.nome, values: [i[m]], tip: `<b>${esc(i.nome)}</b><span class="m">${CAT[i.cat] || i.cat} · ${esc(i.tipo || '')}</span><br>${i.sold7} vendas/7d · média ${zFull(i.avg7)}<br>movimento ${zFull(i.turnover)}<br>${i.listings} anúncios · giro ${Math.round(i.sellThrough * 100)}% · menor ${zFull(i.minAsk)}` })), { fmt: M[1], labelW: 190 });
+  const cols = [['nome', 'Item'], ['cat', 'Categoria'], ['sold7', 'Vendas/7d', 1], ['avg7', 'Média', 1], ['turnover', 'Zeny/7d', 1], ['listings', 'Anúncios', 1], ['sellThrough', 'Giro', 1], ['minAsk', 'Menor anúncio', 1], ['trend', 'Variação', 1]];
+  const rows = [...xs].sort((a, b) => (typeof a[sortK] === 'string' ? a[sortK].localeCompare(b[sortK]) : (a[sortK] ?? -1e18) - (b[sortK] ?? -1e18)) * sortDir);
+  $('#tbl').innerHTML = `<table><thead><tr>${cols.map(([k, l, n]) => `<th data-k="${k}" class="${n ? 'num' : ''}">${l}${sortK === k ? (sortDir < 0 ? ' ↓' : ' ↑') : ''}</th>`).join('')}</tr></thead><tbody>${rows.map((i) => `<tr class="${i.avg7 < MIN ? 'below' : ''}"><td>${i.icone ? `<img src="${esc(i.icone)}" alt="" loading="lazy">` : ''}${esc(i.nome)}</td><td>${CAT[i.cat] || esc(i.cat)}</td><td class="num">${i.sold7}</td><td class="num">${z(i.avg7)}</td><td class="num">${z(i.turnover)}</td><td class="num">${i.listings}</td><td class="num">${Math.round(i.sellThrough * 100)}%</td><td class="num">${z(i.minAsk)}</td><td class="num">${i.trend == null ? '–' : `<span class="chip ${i.trend >= 0 ? 'good' : 'bad'}">${i.trend > 0 ? '+' : ''}${i.trend}%</span>`}</td></tr>`).join('')}</tbody></table>`;
+  $('#tbl').querySelectorAll('th').forEach((th) => (th.onclick = () => { const k = th.dataset.k; sortDir = sortK === k ? -sortDir : -1; sortK = k; renderVende(); }));
+}
+
+const statName = (s) => s.replace(/^./, (c) => c.toUpperCase());
+const runeStat = (txt) => txt.replace(/[+\-−]?\s*\d+([.,]\d+)?\s*%?/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+function renderRunas() {
+  const slot = $('#slot').value, m = D.slots.find((s) => s.slot === slot);
+  if (!m) return;
+  $('#slotInfo').textContent = `${m.n.toLocaleString('pt-BR')} anúncios estudados · ${m.items} itens · mediana ${z(m.medianUnit)} · refino +1 ≈ ${pct(m.refPct)} · carta ≈ ${pct(m.cardPct)}`;
+  const st = [...m.stats].filter((s) => s.n >= 8).sort((a, b) => b.premP90 - a.premP90).slice(0, 12);
+  hbars($('#prem'), st.map((s) => ({ label: statName(s.stat), values: [s.premMed * 100, s.premP90 * 100], tip: `<b>${esc(statName(s.stat))}</b>valor típico ${s.medVal}: ${pct(s.premMed)}<br>valor alto ${Math.round(s.p90Val * 10) / 10}: ${pct(s.premP90)}<br><span class="m">${pct(s.perPointPct)} por ponto · ${s.n} anúncios com esta runa</span>` })), { colors: ['var(--s1)', 'var(--s2)'], fmt: (v) => '+' + Math.round(v) + '%', barH: 12, labelW: 160 });
+  const sales = D.tape.filter((t) => t.slot === slot && t.matched);
+  const byN = []; for (const t of sales) { const k = Math.min(4, t.runes.length); (byN[k] = byN[k] || []).push(t.unit); }
+  const cr = [0, 1, 2, 3, 4].filter((k) => byN[k] && byN[k].length).map((k) => ({ label: k === 4 ? '4+ runas' : k + (k === 1 ? ' runa' : ' runas'), v: median(byN[k]), k, tip: `<b>${k === 4 ? '4+' : k} runas</b>mediana ${zFull(median(byN[k]))}<br><span class="m">${byN[k].length} vendas · maior ${zFull(Math.max(...byN[k]))}</span>` }));
+  if (cr.length) vbars($('#count'), cr, { colorFor: (r) => (r.v >= MIN ? 'var(--s1)' : 'var(--s4)') }); else $('#count').innerHTML = '<div class="empty">Sem vendas com runas deste tipo ainda.</div>';
+  const cnt = new Map();
+  for (const t of sales) for (const st2 of new Set(t.runes.map(runeStat))) { const o = cnt.get(st2) || { hi: 0, lo: 0 }; o[t.unit >= MIN ? 'hi' : 'lo']++; cnt.set(st2, o); }
+  const nHi = sales.filter((t) => t.unit >= MIN).length || 1, nLo = sales.filter((t) => t.unit < MIN).length || 1;
+  const sr = [...cnt.entries()].map(([k, o]) => ({ k, hi: o.hi / nHi, lo: o.lo / nLo, o })).filter((x) => x.o.hi + x.o.lo >= 3).sort((a, b) => b.hi - a.hi).slice(0, 10);
+  hbars($('#statSold'), sr.map((x) => ({ label: statName(x.k), values: [x.hi * 100, x.lo * 100], tip: `<b>${esc(statName(x.k))}</b>em ${Math.round(x.hi * 100)}% das vendas ≥ ${z(MIN)} (${x.o.hi})<br>em ${Math.round(x.lo * 100)}% das vendas abaixo (${x.o.lo})` })), { colors: ['var(--s1)', 'var(--s4)'], fmt: (v) => Math.round(v) + '%', barH: 12, labelW: 160 });
+  const big = [...sales].sort((a, b) => b.unit - a.unit).slice(0, 25);
+  $('#bigSales').innerHTML = big.length ? `<table><thead><tr><th>Item</th><th>Runas</th><th class="num">Preço</th><th class="num">Quando</th></tr></thead><tbody>${big.map((t) => `<tr><td>${t.refino ? '+' + t.refino + ' ' : ''}${esc(t.nome)}</td><td style="font-size:12px;color:var(--text-2)">${esc(t.runes.join(' · ') || '—')}</td><td class="num">${z(t.unit)}</td><td class="num">${new Date(t.at).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sem vendas.</div>';
+}
+
+function renderTrades() {
+  const T = D.trades, sold = T.filter((t) => t.status === 'vendido'), open = T.filter((t) => ['anunciado', 'comprado', 'comprando'].includes(t.status));
+  const profit = sold.reduce((a, t) => a + (t.profit ?? (t.net || 0) - (t.buy || 0)), 0), cost = open.reduce((a, t) => a + (t.buy || 0), 0);
+  const wins = sold.filter((t) => (t.profit ?? (t.net || 0) - (t.buy || 0)) > 0).length;
+  const target = open.reduce((a, t) => a + (t.target || 0) * 0.95 - (t.buy || 0), 0);
+  $('#tk').innerHTML = [['Lucro realizado', z(profit), `${sold.length} vendidos`], ['Acertos', sold.length ? Math.round((wins / sold.length) * 100) + '%' : '–', `${wins} de ${sold.length} com lucro`], ['Capital parado', z(cost), `${open.length} posições abertas`], ['Lucro se vender no alvo', z(target), 'posições abertas, após taxa']]
+    .map(([k, v, s]) => `<div class="card tile"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
+  const ST = { vendido: 'good', falhou: 'bad', cancelado: 'bad' };
+  const rows = [...T].sort((a, b) => (b.soldAt || b.openedAt) - (a.soldAt || a.openedAt));
+  $('#ttbl').innerHTML = `<table><thead><tr><th>Item</th><th>Status</th><th class="num">Compra</th><th class="num">Alvo</th><th class="num">Líquido</th><th class="num">Lucro</th><th class="num">Aberta</th></tr></thead><tbody>${rows.map((t) => { const p = t.status === 'vendido' ? (t.profit ?? (t.net || 0) - (t.buy || 0)) : null; return `<tr><td>${t.icone ? `<img src="${esc(t.icone)}" alt="" loading="lazy">` : ''}${esc(t.nome)}${t.auto ? ' <span class="chip">piloto</span>' : ''}</td><td><span class="chip ${ST[t.status] || ''}">${esc(t.status)}</span></td><td class="num">${z(t.buy)}</td><td class="num">${z(t.target)}</td><td class="num">${z(t.net)}</td><td class="num" style="color:${p == null ? 'inherit' : p >= 0 ? 'var(--good)' : 'var(--bad)'}">${p == null ? '–' : (p >= 0 ? '+' : '') + z(p)}</td><td class="num">${new Date(t.openedAt).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}</td></tr>`; }).join('')}</tbody></table>`;
+}
+
+// lines over days on one axis, with a crosshair tooltip; series: [{ key, label, color, pts: [{day, v}] }]
+function lineDays(el, series, { fmt = (v) => v.toFixed(1), ref = null, H = 260 } = {}) {
+  const W = Math.max(320, el.clientWidth || 800), pad = { l: 52, r: 16, t: 12, b: 30 }, ih = H - pad.t - pad.b, iw = W - pad.l - pad.r;
+  const days = [...new Set(series.flatMap((s) => s.pts.map((p) => p.day)))].sort();
+  if (days.length < 2) { el.innerHTML = '<div class="empty">Ainda poucos dias com dados: volte amanhã.</div>'; return; }
+  const vals = series.flatMap((s) => s.pts.map((p) => p.v)).concat(ref != null ? [ref] : []);
+  let lo = Math.min(...vals), hi = Math.max(...vals); const padv = (hi - lo) * 0.08 || Math.abs(hi) * 0.05 || 1; lo -= padv; hi += padv;
+  const X = (d) => pad.l + (days.indexOf(d) / (days.length - 1)) * iw, Y = (v) => pad.t + ih - ((v - lo) / (hi - lo)) * ih;
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}">`;
+  for (let g = 0; g <= 4; g++) { const v = lo + ((hi - lo) * g) / 4, y = Y(v); s += `<line class="grid" x1="${pad.l}" x2="${W - pad.r}" y1="${y}" y2="${y}"/><text x="${pad.l - 6}" y="${y}" text-anchor="end" dominant-baseline="middle">${fmt(v)}</text>`; }
+  if (ref != null) s += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${Y(ref)}" y2="${Y(ref)}" stroke="var(--muted)" stroke-dasharray="4 4"/>`;
+  const step = Math.ceil(days.length / Math.max(2, Math.floor(iw / 56)));
+  days.forEach((d, i) => { if (i % step === 0 || i === days.length - 1) s += `<text x="${X(d)}" y="${H - pad.b + 16}" text-anchor="middle">${d.slice(8)}/${d.slice(5, 7)}</text>`; });
+  for (const se of series) {
+    if (!se.pts.length) continue;
+    s += `<path d="${se.pts.map((p, i) => (i ? 'L' : 'M') + X(p.day).toFixed(1) + ' ' + Y(p.v).toFixed(1)).join(' ')}" fill="none" stroke="${se.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    for (const p of se.pts) s += `<circle cx="${X(p.day)}" cy="${Y(p.v)}" r="${se.pts.length > 20 ? 0 : 3}" fill="${se.color}" stroke="var(--surface)" stroke-width="2"/>`;
+  }
+  s += `<line id="xh" y1="${pad.t}" y2="${pad.t + ih}" stroke="var(--muted)" style="display:none"/>`;
+  days.forEach((d, i) => {
+    const w = iw / (days.length - 1), x0 = X(d) - w / 2;
+    const rows = series.map((se) => { const p = se.pts.find((q) => q.day === d); return p ? `<i style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${se.color};margin-right:5px"></i><span class="m">${se.label}:</span> ${fmt(p.v)}${p.extra ? ' <span class="m">' + p.extra + '</span>' : ''}` : ''; }).filter(Boolean).join('<br>');
+    s += `<rect class="hit" data-x="${X(d)}" x="${Math.max(pad.l, x0)}" y="${pad.t}" width="${Math.min(w, W - pad.r - Math.max(pad.l, x0))}" height="${ih}" data-tip="${esc(`<b>${d.split('-').reverse().join('/')}</b>` + rows)}"/>`;
+  });
+  el.innerHTML = s + '</svg>';
+  const xh = el.querySelector('#xh');
+  el.querySelectorAll('[data-tip]').forEach((n) => { n.onmousemove = (e) => { xh.setAttribute('x1', n.dataset.x); xh.setAttribute('x2', n.dataset.x); xh.style.display = ''; showTip(e, n.dataset.tip); }; n.onmouseleave = () => { xh.style.display = 'none'; hideTip(); }; });
+}
+
+function renderInfla() {
+  const I = D.index; if (!I) { $('#iline').innerHTML = '<div class="empty">Reinicie o servidor do tracker para ver o índice.</div>'; return; }
+  const G = [['all', 'Mercado todo', 'var(--s1)'], ['gear', 'Equipamento', 'var(--s2)'], ['stack', 'Consumíveis e materiais', 'var(--s3)']];
+  const last = (g) => (I.series[g] || []).slice(-1)[0];
+  const sign = (x) => x == null ? '–' : (x > 0 ? '+' : '') + (Math.round(x * 1000) / 10).toLocaleString('pt-BR') + '%';
+  const coin = I.coin || [], c7 = coin.length > 1 ? coin[coin.length - 1].price / (coin.find((x) => x.day >= new Date(Date.parse(coin[coin.length - 1].day) - 7 * 864e5).toISOString().slice(0, 10)) || coin[0]).price - 1 : null;
+  $('#ik').innerHTML = [
+    ...G.map(([g, l]) => [`${l} (7 dias)`, sign(I.week[g]), last(g) ? `índice ${last(g).idx.toFixed(1)} · ontem ${sign(I.day[g])}` : 'sem dados', I.week[g]]),
+    ['Moeda de MVP (7 dias)', sign(c7), coin.length ? `último ${z(coin[coin.length - 1].price)}` : 'sem dados', c7],
+  ].map(([k, v, s, x]) => `<div class="card tile"><div class="k">${k}</div><div class="v" style="color:${x == null ? 'inherit' : x > 0.02 ? 'var(--bad)' : x < -0.02 ? 'var(--good)' : 'inherit'}">${v}</div><div class="s">${s}</div></div>`).join('');
+  $('#ileg').innerHTML = G.map(([, l, c]) => `<span><i style="background:${c}"></i>${l}</span>`).join('') + '<span><i style="background:none;border-top:2px dashed var(--muted);border-radius:0;height:0;vertical-align:3px"></i>100 = início</span>';
+  lineDays($('#iline'), G.map(([g, l, c]) => ({ key: g, label: l, color: c, pts: (I.series[g] || []).map((p) => ({ day: p.day, v: p.idx, extra: `n ${p.n}${p.thin ? '*' : ''}` })) })), { ref: 100 });
+  const w = I.week.all;
+  $('#inote').textContent = w == null ? 'Ainda poucos dias para medir.'
+    : w > 0.02 ? `Inflação: os mesmos itens ficaram ${sign(w)} mais caros em 7 dias. Zeny parado perde valor; vale manter mais capital em itens que sobem ou girando em trades.`
+    : w < -0.02 ? `Deflação: os mesmos itens ficaram ${sign(-w).replace('+', '')} mais baratos em 7 dias. Seu zeny compra mais a cada dia; itens parados é que perdem valor, então guarde em zeny e venda equipamento cedo.`
+    : 'Estável: preços dos mesmos itens mudaram menos de 2% em 7 dias.';
+  lineDays($('#icoin'), [{ key: 'coin', label: 'Moeda de MVP', color: 'var(--s4)', pts: coin.map((p) => ({ day: p.day, v: p.price, extra: `${p.n} vendas` })) }], { fmt: z, H: 220 });
+  const days = [...new Set(G.flatMap(([g]) => (I.series[g] || []).map((p) => p.day)))].sort().reverse();
+  const cell = (g, d) => { const p = (I.series[g] || []).find((q) => q.day === d); if (!p) return '<td class="num">–</td><td class="num">–</td>'; return `<td class="num" style="color:${p.dayPct > 0.02 ? 'var(--bad)' : p.dayPct < -0.02 ? 'var(--good)' : 'inherit'}">${p.thin ? '*' : sign(p.dayPct)}</td><td class="num" style="color:var(--muted)">${p.n}</td>`; };
+  $('#itbl').innerHTML = `<table><thead><tr><th>Dia</th>${G.map(([, l]) => `<th class="num">${l}</th><th class="num">n</th>`).join('')}</tr></thead><tbody>${days.map((d) => `<tr><td>${d.split('-').reverse().slice(0, 2).join('/')}</td>${G.map(([g]) => cell(g, d)).join('')}</tr>`).join('')}</tbody></table>`;
+}
+
+/* ---------- boot ---------- */
+const VIEWS = { geral: renderGeral, vende: renderVende, runas: renderRunas, trades: renderTrades, infla: renderInfla };
+let cur = 'geral';
+try { const v = localStorage.insView; if (VIEWS[v]) cur = v; } catch (e) {}
+function show(v) {
+  cur = v; try { localStorage.insView = v; } catch (e) {}
+  document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+  document.querySelectorAll('main section').forEach((s) => s.classList.toggle('on', s.id === 'v-' + v));
+  VIEWS[v]();
+}
+document.querySelectorAll('#nav button').forEach((b) => (b.onclick = () => show(b.dataset.v)));
+['#q', '#cat', '#only400'].forEach((s) => $(s).addEventListener('input', renderVende));
+document.querySelectorAll('#metric button').forEach((b) => (b.onclick = () => { document.querySelectorAll('#metric button').forEach((x) => x.classList.toggle('on', x === b)); renderVende(); }));
+$('#slot').onchange = renderRunas;
+let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => VIEWS[cur](), 150); });
+
+async function load() {
+  D = await (await fetch('/api/insights', { cache: 'no-store' })).json();
+  MIN = D.cfg?.listMin || 400000;
+  document.querySelectorAll('#minLbl,.minL').forEach((e) => (e.textContent = z(MIN)));
+  $('#sub').textContent = `atualizado ${new Date(D.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · mínimo de mercado ${z(MIN)} (muda em ⚙ Ajustes na ilha do jogo)`;
+  const cats = [...new Set(D.items.map((i) => i.cat))].sort();
+  $('#cat').innerHTML = '<option value="">Todas as categorias</option>' + cats.map((c) => `<option value="${esc(c)}">${CAT[c] || esc(c)}</option>`).join('');
+  const salesBySlot = {}; for (const t of D.tape) if (t.matched) salesBySlot[t.slot] = (salesBySlot[t.slot] || 0) + 1;
+  const sl = [...D.slots].sort((a, b) => (salesBySlot[b.slot] || 0) - (salesBySlot[a.slot] || 0) || b.n - a.n);
+  $('#slot').innerHTML = sl.map((s) => `<option value="${esc(s.slot)}">${esc(s.slot)} (${salesBySlot[s.slot] || 0} vendas)</option>`).join('');
+  show(cur);
+}
+load().catch((e) => { $('#sub').textContent = 'Erro ao carregar: ' + e.message + ' (o servidor local está rodando?)'; });
+</script>
+</body>
+</html>

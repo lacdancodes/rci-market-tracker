@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RCI Market Tracker</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Market Tracker <span class="muted">· RO Classic Idle</span></div>
+  <nav id="nav">
+    <button data-view="overview" class="on">Painel</button>
+    <button data-view="mine">Vender</button>
+    <button data-view="lab">Comprar</button>
+    <button data-view="market">Mercado</button>
+    <button data-view="analysis">Análise</button>
+    <button data-view="setup">Config</button>
+    <a href="insights.html" target="_blank" rel="noopener" style="align-self:center;margin-left:6px;font-size:13px;color:inherit">Insights ↗</a>
+  </nav>
+  <div id="lastsync" class="muted small"></div>
+</header>
+
+<section id="syncbar" hidden>
+  <div class="syncbar-head"><b id="sync-title">Sincronizando…</b><button id="sync-close" class="ghost small">ocultar</button></div>
+  <pre id="sync-log"></pre>
+</section>
+
+<main>
+  <section id="view-overview" class="view on"><div id="ov-main"></div><div id="view-sales"></div></section>
+  <section id="view-mine" class="view"></section>
+  <section id="view-lab" class="view"></section>
+  <section id="view-market" class="view"></section>
+  <section id="view-analysis" class="view">
+    <div class="subnav" id="subnav">
+      <button data-sub="runes" class="on">Slots e runas</button>
+      <button data-sub="strategy">Simulador e oportunidades</button>
+      <button data-sub="brief">Análise IA</button>
+    </div>
+    <div id="view-runes" class="sub on"></div>
+    <div id="view-strategy" class="sub"></div>
+    <div id="view-brief" class="sub"></div>
+  </section>
+  <section id="view-setup" class="view"></section>
+</main>
+
+<div id="drawer" class="drawer" hidden>
+  <div class="drawer-panel">
+    <button class="drawer-x ghost" id="drawer-x" aria-label="Fechar">×</button>
+    <div id="drawer-body"></div>
+  </div>
+</div>
+<div id="tip" class="tip" hidden></div>
+
+<script src="charts.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

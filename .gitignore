@@ -1,0 +1,9 @@
+# personal market data, settings, trades and backups: never commit
+data/
+
+node_modules/
+*.log
+*.bak*
+.env
+.env.*
+.claude/settings.local.json

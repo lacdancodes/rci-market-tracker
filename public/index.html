@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RCI Market</title>
+<script>try { if (localStorage.rciTheme === 'light') document.documentElement.dataset.theme = 'light'; } catch (e) {}</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2316181d'/%3E%3Cpath d='M16 5l9 11-9 11-9-11z' fill='%23e2b84f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="#/painel" aria-label="RCI Market, ir para o Painel">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="var(--surface-3)"/><path d="M16 5l9 11-9 11-9-11z" fill="var(--accent)"/><path d="M16 5l9 11H7z" fill="var(--accent-2)" opacity=".55"/></svg>
+      <span><b>RCI Market</b><small>RO Classic Idle</small></span>
+    </a>
+    <nav class="nav" id="nav" aria-label="Seções"></nav>
+    <div class="top-r">
+      <span class="pill sync" id="lastsync" title="último sync com o jogo"><span class="dot"></span><span class="lb">–</span></span>
+      <button class="pill" id="linkpill" title="ligação com a aba do jogo"><span class="dot"></span><span class="lb">jogo</span></button>
+      <button class="iconbtn" id="reload" title="Recarregar dados (R)" aria-label="Recarregar dados"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+      <button class="iconbtn" id="theme" title="Tema claro/escuro" aria-label="Alternar tema"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+    </div>
+  </div>
+</header>
+<div class="fbar" id="fbar"><div class="fbar-in" id="fbar-in"></div></div>
+
+<div id="offline" class="banner" hidden role="alert"></div>
+
+<section id="syncbar" class="syncbar" hidden aria-live="polite">
+  <div class="card">
+    <div class="syncbar-h"><span class="dot good pulse"></span><b id="sync-title">Sincronizando…</b><span class="grow"></span><button id="sync-close" class="btn ghost sm">ocultar</button></div>
+    <pre id="sync-log"></pre>
+  </div>
+</section>
+
+<main id="main" tabindex="-1"></main>
+
+<div id="drawer" class="drawer" hidden>
+  <div class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <div class="drawer-h" id="drawer-h"></div>
+    <div class="drawer-b" id="drawer-body"></div>
+  </div>
+</div>
+<div id="tip" class="tip" hidden></div>
+<div id="toast" class="toast" hidden role="status"></div>
+
+<script src="charts.js"></script>
+<script src="relay.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

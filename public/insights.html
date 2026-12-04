@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>RCI Market</title>
+<script>
+  // The insights page is now part of the main app (Mercado / Comprar). Send each old tab to its new place.
+  var map = { geral: '#/mercado/geral', vende: '#/mercado/itens', runas: '#/mercado/runas', trades: '#/comprar', infla: '#/mercado/inflacao' };
+  var v = null; try { v = localStorage.insView; } catch (e) {}
+  var h = (location.hash || '').replace('#', '');
+  location.replace('/' + (map[h] || map[v] || '#/mercado/geral'));
+</script>
+</head>
+<body style="background:#0d0f13;color:#ecebe6;font:14px system-ui,sans-serif;padding:24px">
+  Os insights agora fazem parte do painel: <a href="/#/mercado/geral" style="color:#e2b84f">abrir RCI Market</a> · versão antiga em <a href="/legacy/insights.html" style="color:#e2b84f">/legacy/insights.html</a>
+</body>
+</html>
