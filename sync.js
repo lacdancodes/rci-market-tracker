@@ -4,7 +4,7 @@
 (async () => {
   const ORIGIN = '__RCI_ORIGIN__';
   const API = 'https://api.roclassicidle.com.br/';
-  const VERSION = 33;
+  const VERSION = 34;
   const S = (window.__rci = window.__rci || { tpl: {}, auth: null });
   // A click on the bookmark always takes over: the dashboard has just switched to a new session id, so an older run's data
   // would be thrown away. The older run stops at its next background request (generation check in the request gate).
@@ -384,6 +384,18 @@
         return !NET.paused && !!S.auth;
       })();
       try { return await S.refreshing; } finally { S.refreshing = null; }
+    }
+    /* Conta 2 is a character nobody plays, so its market session goes idle and never comes back on its own: there (only)
+       the tab reopens it by opening and closing the Mercado window, at most every 5 min, and never while you are using
+       that tab (no click or key in it for 2 min). Main keeps the old rule: it waits for you. (2026-12-04, user: "let it") */
+    try { if (!S.actWired) { S.actWired = true; for (const ev of ['pointerdown', 'keydown', 'wheel']) gw.document.addEventListener(ev, (e) => { if (e.isTrusted) S.userActAt = Date.now(); }, true); } } catch (e) {}
+    async function wakeAlt() {
+      if (S.role !== 'alt' || !(NET.paused || !S.auth)) return;
+      if (Date.now() - (S.wakeAt || 0) < 5 * 60000 || Date.now() - (S.userActAt || 0) < 2 * 60000) return;
+      S.wakeAt = Date.now();
+      say('Conta 2: sessão do mercado ociosa, reabrindo o Mercado por um instante…', 'info');
+      const ok = await refreshSession().catch(() => false);
+      say(ok ? 'Conta 2: sessão do mercado de volta ✓' : 'Conta 2: não consegui reabrir a sessão (tento de novo em 5 min)', 'info');
     }
 
     /* ---------- wait for the dashboard to hand over the plan ---------- */
@@ -1256,6 +1268,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
         while (alive && S.gen === myGen && !pop.closed && !cancelled) {
           const t0 = Date.now(); let summary = null;
           try {
+            await wakeAlt();
             if (!NET.paused && S.auth) {
               S.work.add('auto');
               const eu = await api(API + 'rmt/eu', 'auto'), pc = (eu.personagens || []).find((p) => p.noJogo) || {};
@@ -1375,6 +1388,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
         await sleep(rnd(20000, 40000));
         while (alive && S.gen === myGen && !pop.closed && !cancelled) {
           try {
+            await wakeAlt();
             if (!NET.paused && S.auth) {
               let events = null, zeny;
               try { events = (await api(API + 'rmt/minhas/historico', 'alert')).eventos || []; } catch (e) {}
