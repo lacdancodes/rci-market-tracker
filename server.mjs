@@ -196,6 +196,7 @@ function ingestMine(p, acct = 'main') {
 /* ---------------- accounts (conta 2) ---------------- */
 const multiCfg = () => ({ ...DEFAULT_SETTINGS.multi, ...(db.settings.multi || {}) });
 const acctOfT = (t) => t.acct || 'main';
+const numKeyOf = (id, ref, o) => id + '|' + (ref || 0) + '#' + (o || []).map((x) => String(x.texto || x).replace(/[^0-9+%-]/g, '')).sort().join('|');
 /* Which account a game tab is. Old game code sends no account -> main, as before. The main account is recognised by
    its listings (their ids are already in main's records); any other character becomes conta 2, active only when
    "multi" is switched on. A third character is ignored ('off'). */
@@ -267,7 +268,7 @@ function linkTrades(at = Date.now(), acct = 'main') {
     if (cur && cur.status !== 'CANCELADA') continue;
     const used = new Set(Object.values(db.trades).filter((x) => x !== t).map((x) => x.newListingId).filter(Boolean));
     const since = (t.boughtAt || t.openedAt || 0) - 60000;
-    const c = Object.values(LS).filter((l) => !used.has(l.id) && l.id !== t.listingId && l.id !== t.newListingId && l.itemId === t.itemId && (l.criadaEm || 0) >= since
+    const c = Object.values(LS).filter((l) => !used.has(l.id) && l.id !== t.listingId && l.id !== t.newListingId && l.id !== t.prevListingId && !(t.transfer && t.transfer.state === 'pedido') && l.itemId === t.itemId && (l.criadaEm || 0) >= since
       && l.status !== 'CANCELADA' && rkey(l.opcoes) === rkey(t.opcoes)).sort((a, b) => (b.criadaEm || 0) - (a.criadaEm || 0));
     if (!c.length) continue;
     const m = c[0];
@@ -732,7 +733,7 @@ function sellTarget(l, { c, t, now = Date.now(), cfg = autoCfg() }) {
   if (c != null && 0.97 * c < target) { target = 0.97 * c; why = `abaixo do rival igual ou melhor a ${k(c)}`; }
   if (drop > 0 && age > 24 * 36e5 && l.precoMinor * (1 - drop) < target) { target = l.precoMinor * (1 - drop); why = `${Math.floor(age / 864e5) || 1} dia(s) sem vender: -${Math.round(drop * 100)}%`; }
   if (t && held > 7 * 864e5) { target = Math.min(target, l.precoMinor * 0.7); why = '7 dias desde a compra: sair'; }
-  const floor = t ? Math.ceil(t.buyPrice / 0.95 / 1000) * 1000 : Math.max(30000, bagCfg().listMin || 0);
+  const floor = t && !t.own ? Math.ceil(t.buyPrice / 0.95 / 1000) * 1000 : Math.max(30000, bagCfg().listMin || 0);
   const solid = c != null || (f ? !f.modelOnly && (f.evidence?.sales || 0) >= 2 : true);
   const ck = rkey(l.itemId, l.refino, l.opcoes), last = db.cuts[ck];
   const recent = !!(last && now - last.at < 24 * 36e5);
@@ -860,7 +861,7 @@ function autoPlan(p) {
   }
   const sellable = items.map((x, i) => ({ ...x, vd: verdicts[i], flag: db.flags[x.key] || null }))
     .filter((x) => { if (!isPending(x)) return true; if (flagged.has(x.key)) flagged.get(x.key).why = 'esperando reanúncio de ajuste'; return false; })
-    .filter((x) => x.flag !== 'manter' && x.flag !== 'npc' && !listedKeys.has(x.key) && (x.flag === 'vender' || (x.vd.v === 'mercado' && x.vd.net >= cfg.minNet)))
+    .filter((x) => x.flag !== 'manter' && x.flag !== 'npc' && x.flag !== 'conta2' && !listedKeys.has(x.key) && (x.flag === 'vender' || (x.vd.v === 'mercado' && x.vd.net >= cfg.minNet)))
     .sort((a, b) => (b.flag === 'vender') - (a.flag === 'vender') || b.vd.net - a.vd.net);
   // my listings that the rules may touch (oldest first); lab positions use their own floor
   const own = mine.filter((l) => !isNudge(l) && !hedgeIds.has(l.id) && (l.quantidade || 1) === 1 && GEAR_C.has(l.categoria || 'armas') && db.flags[rkey(l.itemId, l.refino, l.opcoes)] !== 'manter')
@@ -914,6 +915,44 @@ function autoPlan(p) {
     }
     if (flagsTouched) save('flags', db.flags);
   }
+  /* Conta 2 sells the cheaper pieces slowly; main keeps its slots for the 2M+ ones (2026-12-04, user: "transfer the
+     current items on sell to the 2nd account ... buy better items on my main"). Listings under mainMin are pulled a few
+     per cycle (a pull costs no new listing) and asked to be traded over; your own pieces keep your minimum price there.
+     Bag pieces you tag "conta 2" in the Mochila are asked the same way. Locked pieces are never touched. */
+  if (multiOn && db.alt.seenAt && !cfg.dry) {
+    let n = 0, touched = false;
+    // a move whose result never came back (tab closed mid-cycle): forget it after 1 h, the listing is read again
+    for (const t of Object.values(db.trades)) if (t.own && t.status === 'movendo' && now - t.openedAt > 36e5) { delete db.trades[t.id]; touched = true; }
+    // listings already pulled for the move (a stale listing read must not pull or record them twice)
+    const moving = new Set(Object.values(db.trades).flatMap((t) => t.status === 'movendo' ? [t.newListingId] : t.prevListingId ? [t.prevListingId] : []));
+    for (const l of own) {
+      if (n >= 6) break;
+      if (pulled.has(l.id) || moving.has(l.id) || (l.travadaAte || 0) > now || l.precoMinor >= M.mainMin) continue;
+      let t = tradeBy.get(l.id);
+      if (!t) {
+        const id = 'o' + now.toString(36) + Math.random().toString(36).slice(2, 6);
+        t = db.trades[id] = { id, own: true, auto: true, kind: 'gear', itemId: l.itemId, nome: l.nome, icone: l.icone, refino: l.refino || 0, opcoes: l.opcoes || [], cartas: l.cartas || [],
+          buyPrice: 0, targetPrice: l.precoMinor, fair: l.precoMinor, qty: 1, status: 'movendo', openedAt: now, boughtAt: now, newListingId: l.id, log: [], note: 'Seu item: indo para a conta 2' };
+        touched = true;
+      }
+      actions.push({ type: 'pull', listingId: l.id, itemId: l.itemId, nome: l.nome, from: l.precoMinor, collect: true, tradeId: t.id, move: true, why: `abaixo de ${kz(M.mainMin)}: vai para a conta 2` });
+      pulled.add(l.id); n++;
+    }
+    // bag pieces tagged "conta 2" (unlocked gear, one per record)
+    const have = new Map();
+    for (const t of Object.values(db.trades)) if (t.transfer && t.transfer.state === 'pedido' && isMainT(t)) { const k = numKeyOf(t.itemId, t.refino, t.opcoes); have.set(k, (have.get(k) || 0) + 1); }
+    for (const x of items) {
+      if (db.flags[x.key] !== 'conta2') continue;
+      const k = numKeyOf(x.itemId, x.refino, x.opcoes); if (have.get(k)) { have.set(k, have.get(k) - 1); continue; }
+      const id = 'o' + now.toString(36) + Math.random().toString(36).slice(2, 6), nome = nameOf(x.itemId), val = pieceValue(x);
+      db.trades[id] = { id, own: true, auto: true, kind: 'gear', itemId: x.itemId, nome, refino: x.refino || 0, opcoes: x.opcoes || [], cartas: x.cartas || [], buyPrice: 0,
+        targetPrice: Math.max(bagCfg().listMin || 0, nice((val || 0) * (cfg.sellStart ?? 0.85))), fair: val, qty: 1, status: 'comprado', openedAt: now, boughtAt: now, log: [],
+        transfer: { state: 'pedido', at: now }, note: 'Marcado "conta 2" na mochila' };
+      pushAlert('main', 'transferir', `📦 Mande para a conta 2: ${nome}${x.refino ? ' +' + x.refino : ''} (${(x.opcoes || []).map((o) => o.texto || o).join(', ') || 'sem runas'})`, 'tr|' + id);
+      touched = true;
+    }
+    if (touched) save('trades', db.trades);
+  }
   // reprices
   let reprices = 0, cutsTouched = false;
   // while an earlier reprice is still waiting to be relisted, change no more prices (each change takes the item off sale for a moment)
@@ -924,7 +963,7 @@ function autoPlan(p) {
     const t = tradeBy.get(l.id), c = cheapestFor(l);
     const age = now - (l.criadaEm || now), held = t ? now - (t.boughtAt || t.openedAt || now) : 0;
     // your own gear never drops under the market minimum you set (bag listMin); autopilot buys keep their break-even floor
-    const floor = t ? Math.ceil(t.buyPrice / 0.95 / 1000) * 1000 : Math.max(30000, bagCfg().listMin || 0, Math.round(valueOf(l) * 0.5));
+    const floor = t && !t.own ? Math.ceil(t.buyPrice / 0.95 / 1000) * 1000 : Math.max(30000, bagCfg().listMin || 0, Math.round(valueOf(l) * 0.5));
     let to = null, why = '';
     if (cfg.fast) {
       if (c === undefined && !(age > 24 * 36e5)) continue;          // rivals not read this cycle: wait, unless it is stale
@@ -994,8 +1033,9 @@ function autoPlan(p) {
       t.transfer = { state: 'pedido', at: now }; t.note = 'Piloto: limite de 100 anúncios/24 h na conta principal: troque para a conta 2';
       pushAlert('main', 'transferir', `📦 Mande para a conta 2: ${t.nome}${t.refino ? ' +' + t.refino : ''} (${(t.opcoes || []).map((o) => o.texto || o).join(', ')})`, 'tr|' + t.id); asked++;
     }
-    // a request nobody acted on for 12 h goes back to main (it lists it once the limit frees up)
-    for (const t of Object.values(db.trades)) if (isAsked(t) && isMainT(t) && now - t.transfer.at > 12 * 36e5) { delete t.transfer; asked++; }
+    // still not traded after 12 h: remind (once per 12 h)
+    for (const t of Object.values(db.trades)) if (isAsked(t) && isMainT(t) && now - t.transfer.at > 12 * 36e5)
+      pushAlert('main', 'transferir', `📦 Ainda esperando a troca para a conta 2: ${t.nome}${t.refino ? ' +' + t.refino : ''}`, 'tr|' + t.id + '|' + Math.floor(now / (12 * 36e5)));
     if (asked) save('trades', db.trades);
   }
   // buys: fresh scanner deals (found in the last 30 min), inside the lab limits and the daily caps
@@ -1048,6 +1088,14 @@ function autoReport(p) {
   for (const r of res) if (r.ok && r.newListingId) C[typeof r.newListingId === 'string' && r.newListingId !== 'ok' ? r.newListingId : 'x' + Date.now() + Math.random()] = Date.now();
   if (res.some((r) => /limite-de-listagens/.test(r.error || ''))) (db.lim.hit ||= {})[acct] = Date.now();
   save('lim', db.lim);
+  const moved = [];
+  for (const r of res) if (r.type === 'pull' && r.tradeId && db.trades[r.tradeId]) {
+    const t = db.trades[r.tradeId];
+    if (r.ok) { Object.assign(t, { status: 'comprado', prevListingId: t.newListingId || null, newListingId: null, transfer: { state: 'pedido', at: Date.now() }, note: 'Retirado da principal: troque para a conta 2' }); delete t.listTries; delete t.listTriedAt; moved.push(t); }
+    else if (t.own && t.status === 'movendo') delete db.trades[r.tradeId];
+    listbuyTouched = true;
+  }
+  if (moved.length) pushAlert('main', 'transferir', `📦 Retirei ${moved.length} do mercado para a conta 2: ${moved.map((t) => t.nome + (t.refino ? ' +' + t.refino : '')).join(', ')}. Troque no jogo (estão na mochila, com a etiqueta "conta 2").`, 'mv|' + moved.map((t) => t.id).join(','));
   for (const r of res) if (r.type === 'buy' && r.ok && r.tradeId && db.trades[r.tradeId]) {
     const t = db.trades[r.tradeId];
     pushAlert(acct, 'compra', `🛒 Comprei${acct === 'alt' ? ' (conta 2)' : ''}: ${t.nome}${t.refino ? ' +' + t.refino : ''} por ${kz(t.buyPrice)} · revenda ~${kz(t.targetPrice)}`, 'compra|' + t.id);
@@ -1127,7 +1175,7 @@ function altPlan(p, cfg) {
   for (const l of mine) if (isNudge(l) && (l.travadaAte || 0) < now - 60000) actions.push({ type: 'pull', listingId: l.id, itemId: l.itemId, nome: l.nome, why: 'anúncio provisório (destravado)' });
   const lb = listBudget('alt');
   const relistAlt = Object.values(db.relist).filter((e) => acctOfT(e) === 'alt' && (e.tries || 0) < 12);
-  const waitingAlt = Object.values(db.trades).filter((t) => t.auto && isAltT(t) && t.status === 'comprado');
+  const waitingAlt = Object.values(db.trades).filter((t) => (t.auto || t.transfer) && isAltT(t) && t.status === 'comprado');
   let room = lb.left - relistAlt.length - waitingAlt.length;
   const spare = () => room > M.reserve;
   let reprices = 0, cutsTouched = false;
@@ -1233,7 +1281,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, {
         settings: db.settings, scans: db.scans, items: Object.values(db.items), mails: Object.values(db.mails).filter((m) => (m.firstSeen || 0) >= launchAt()),
         syncs: db.syncs.slice(-30), details: db.details, listings: liveListings(), events: liveEvents(), launchAt: launchAt(),
-        counts: db.counts, trades: Object.values(db.trades).sort((a, b) => b.openedAt - a.openedAt), queue: Object.values(db.queue).sort((a, b) => a.addedAt - b.addedAt), tape: Object.values(db.tape).sort((a, b) => b.at - a.at).slice(0, 3000), plan: syncPlan(), deltas: prevMins(), fair: myFair(), sim: runes.sim(), study: runes.lastStudy(),
+        counts: db.counts, trades: Object.values(db.trades).filter((t) => !t.own).sort((a, b) => b.openedAt - a.openedAt), queue: Object.values(db.queue).sort((a, b) => a.addedAt - b.addedAt), tape: Object.values(db.tape).sort((a, b) => b.at - a.at).slice(0, 3000), plan: syncPlan(), deltas: prevMins(), fair: myFair(), sim: runes.sim(), study: runes.lastStudy(),
       });
     }
     let m = url.pathname.match(/^\/api\/item\/(\d+)$/);
@@ -1332,7 +1380,14 @@ const server = http.createServer(async (req, res) => {
       if (n) save('npc', db.npc);
       return send(res, 200, { ok: true, learned: n, total: Object.keys(db.npc).length });
     }
-    if (url.pathname === '/api/bag' && req.method === 'POST') return send(res, 200, { ok: true, verdicts: bagVerdicts(await readBody(req)) });
+    if (url.pathname === '/api/bag' && req.method === 'POST') {
+      const body = await readBody(req), verdicts = bagVerdicts(body);
+      // pieces waiting to be traded to conta 2 wear the "conta 2" badge in the Mochila
+      const waiting = new Map();
+      for (const t of Object.values(db.trades)) if (t.transfer && t.transfer.state === 'pedido' && acctOfT(t) === 'main') { const k = numKeyOf(t.itemId, t.refino, t.opcoes); waiting.set(k, (waiting.get(k) || 0) + 1); }
+      (body.items || []).forEach((x, i) => { const k = numKeyOf(x.itemId, x.refino, x.opcoes); if (waiting.get(k) && verdicts[i]) { verdicts[i].flag = 'conta2'; waiting.set(k, waiting.get(k) - 1); } });
+      return send(res, 200, { ok: true, verdicts });
+    }
     if (url.pathname === '/api/auto/plan' && req.method === 'POST') return send(res, 200, autoPlan(await readBody(req)));
     if (url.pathname === '/api/auto/report' && req.method === 'POST') return send(res, 200, autoReport(await readBody(req)));
     if (url.pathname === '/api/whoami' && req.method === 'POST') return send(res, 200, whoami(await readBody(req)));
@@ -1351,7 +1406,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/flags' && req.method === 'POST') {
       const p = await readBody(req);
       if (typeof p.key !== 'string' || p.key.length > 300) return send(res, 400, { error: 'key' });
-      if (['manter', 'vender', 'npc'].includes(p.flag)) db.flags[p.key] = p.flag; else delete db.flags[p.key];
+      if (['manter', 'vender', 'npc', 'conta2'].includes(p.flag)) db.flags[p.key] = p.flag; else delete db.flags[p.key];
       save('flags', db.flags);
       return send(res, 200, { ok: true, flag: db.flags[p.key] || null });
     }

@@ -4,7 +4,7 @@
 (async () => {
   const ORIGIN = '__RCI_ORIGIN__';
   const API = 'https://api.roclassicidle.com.br/';
-  const VERSION = 31;
+  const VERSION = 32;
   const S = (window.__rci = window.__rci || { tpl: {}, auth: null });
   // A click on the bookmark always takes over: the dashboard has just switched to a new session id, so an older run's data
   // would be thrown away. The older run stops at its next background request (generation check in the request gate).
@@ -825,7 +825,7 @@
       const CSS = `.rci-tag{position:absolute;left:1px;bottom:1px;z-index:3;font:700 9px/12px system-ui,sans-serif;padding:0 3px;border-radius:4px;color:#111;pointer-events:none;letter-spacing:.2px;box-shadow:0 0 0 1px #0006}
 .mo-item{position:relative}
 .rci-tag.npc{background:#5fd47e}.rci-tag.talvez{background:#f1d36b}.rci-tag.mercado{background:#f0a73a}.rci-tag.travado{background:#9aa0a6}.rci-tag.carta{background:#c79cff}
-.rci-tag.flag{pointer-events:auto;cursor:pointer}.rci-tag.f-manter{background:#7fb3ff}.rci-tag.f-vender{background:#ff7a59;color:#fff}.rci-tag.f-npc{background:#5fd47e;outline:1px dashed #111}
+.rci-tag.flag{pointer-events:auto;cursor:pointer}.rci-tag.f-manter{background:#7fb3ff}.rci-tag.f-vender{background:#ff7a59;color:#fff}.rci-tag.f-npc{background:#5fd47e;outline:1px dashed #111}.rci-tag.f-conta2{background:#b48cff;color:#111}
 .rci-dim .mo-item:not(.rci-is-npc){opacity:.28}
 .rci-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0 6px;padding:5px 8px;border-radius:8px;background:#14161bee;color:#eee;font:12px/1.35 system-ui,sans-serif}
 .rci-bar b{color:#e7c46a}.rci-bar .k{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:3px;vertical-align:-1px}
@@ -833,8 +833,8 @@
 .rci-bar button.on{background:#2f6b40;border-color:#5fd47e;color:#fff}
 .ns-item{position:relative}.rci-ns{position:absolute;right:62px;top:2px;font:700 9px/12px system-ui;padding:0 3px;border-radius:4px;color:#111;pointer-events:none}`;
       // keep/sell flags set by clicking a badge (the autopilot obeys them): auto -> manter -> vender -> npc -> auto
-      const FLAGS = [null, 'manter', 'vender', 'npc'];
-      const FLAG_TXT = { manter: '🔒 manter', vender: 'vender!', npc: 'NPC ✓' };
+      const FLAGS = [null, 'manter', 'vender', 'npc', 'conta2'];
+      const FLAG_TXT = { manter: '🔒 manter', vender: 'vender!', npc: 'NPC ✓', conta2: '📦 conta 2' };
       const label = (v) => v.flag ? FLAG_TXT[v.flag] : v.v === 'npc' ? 'NPC' : v.v === 'travado' ? 'trav.' : v.v === 'carta' ? 'carta' : v.v === 'uso' ? '' : fmt(v.net);
       const why = (v) => {
         const a = [];
@@ -873,7 +873,7 @@
           if (tag.textContent !== txt) tag.textContent = txt;
           const tip = why(v) + (canFlag ? `
 
-Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${FLAGS[(FLAGS.indexOf(v.flag || null) + 1) % FLAGS.length] || 'automático'}. O piloto automático obedece: manter = nunca vende; vender = anuncia mesmo abaixo de 150k; NPC = não anuncia.` : '');
+Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${FLAGS[(FLAGS.indexOf(v.flag || null) + 1) % FLAGS.length] || 'automático'}. O piloto automático obedece: manter = nunca vende; vender = anuncia mesmo abaixo de 150k; NPC = não anuncia; conta 2 = vai para a outra conta (troque no jogo, ela anuncia lá).` : '');
           if (t.title !== tip) { t.title = tip; tag.title = tip; }
           if (canFlag && !tag.dataset.wired) {
             tag.dataset.wired = '1';
