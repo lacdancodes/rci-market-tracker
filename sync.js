@@ -4,7 +4,7 @@
 (async () => {
   const ORIGIN = '__RCI_ORIGIN__';
   const API = 'https://api.roclassicidle.com.br/';
-  const VERSION = 30;
+  const VERSION = 31;
   const S = (window.__rci = window.__rci || { tpl: {}, auth: null });
   // A click on the bookmark always takes over: the dashboard has just switched to a new session id, so an older run's data
   // would be thrown away. The older run stops at its next background request (generation check in the request gate).
@@ -228,6 +228,18 @@
 
   /* ---------- talk to the dashboard window ---------- */
   const send = (kind, payload) => pop && !pop.closed && pop.postMessage({ rci: 'data', nonce, kind, payload }, ORIGIN);
+  // request/answer through the dashboard window (whoami, poll); null when it does not answer in 30 s
+  let rpcSeq = 0;
+  const rpc = (path, body) => new Promise((resolve) => {
+    const reqId = 'r' + (++rpcSeq);
+    const t = setTimeout(() => { removeEventListener('message', on); resolve(null); }, 30000);
+    function on(ev) {
+      if (ev.origin !== ORIGIN || !ev.data || ev.data.rci !== 'rpc' || ev.data.nonce !== nonce || ev.data.reqId !== reqId) return;
+      clearTimeout(t); removeEventListener('message', on); resolve(ev.data.data || null);
+    }
+    addEventListener('message', on);
+    send('rpc', { reqId, path, body });
+  });
   const status = (text) => { say(text); send('status', { text }); };
 
   S.work.add('sync');
@@ -680,6 +692,20 @@
       if (!S.auth) throw new Error('Não consegui a sessão do jogo. Abra o Mercado Central e clique de novo.');
     }
 
+    /* ---------- which account is this? main, conta 2 (its own listing slots) or a character the server ignores ---------- */
+    S.role = 'main'; S.charId = null; S.charNome = '';
+    try {
+      const eu = await getApi('/rmt/eu', 'bg');
+      const pc = (eu.personagens || []).find((x) => x.noJogo) || {};
+      S.charId = pc.id || null; S.charNome = pc.nome || '';
+      let ids = null;
+      try { ids = ((await getApi('/rmt/minhas/listagens?status=ATIVA', 'bg')).itens || []).map((a) => a.id); } catch (e) {}
+      const who = await rpc('/api/whoami', { acct: S.charId, nome: S.charNome, zeny: pc.zeny, ids });
+      if (who && who.role) S.role = who.role;
+    } catch (e) {}
+    if (S.role === 'alt') status(`Conta 2 (${S.charNome || 'personagem'}): só o piloto e os alertas rodam aqui; a leitura do mercado fica com a conta principal.`);
+    if (S.role === 'off') status('Este personagem não é a conta principal e a conta 2 está desligada (Piloto › Conta 2): só os alertas rodam aqui.');
+
     /* ---------- bag advisor: a tag on every tile of the Mochila (NPC / maybe / list / locked) ----------
        The game's tiles carry only a slot number and an icon, so each tile is identified by reading its own tooltip
        (name, refine, runes), then matched to the market's view of the bag (/rmt/elegiveis). The local server decides:
@@ -687,6 +713,7 @@
        NPC's own sell window. Runs while this sync runs; it only reads, it never sells anything. */
     (function startBagAdvisor() {
       if (S.bagStop) S.bagStop();
+      if (S.role !== 'main') return;     // conta 2: its own gear is never advised on or sold
       let alive = true;
       S.bagStop = () => { alive = false; };
       const doc = gw.document;
@@ -1004,8 +1031,8 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
     (function startDealScanner() {
       if (S.scanStop) S.scanStop();
       const sc = plan.scan || {};
-      S.scanOn = !!sc.on;
-      if (!sc.on) return;
+      S.scanOn = !!sc.on && S.role === 'main';   // the main tab scans for both accounts
+      if (!S.scanOn) return;
       let alive = true, reqSeq = 0;
       S.scanStop = () => { alive = false; };
       const askServer = (payload) => new Promise((resolve) => {
@@ -1093,8 +1120,8 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
     (S.startAuto = function startAutopilot(cfg) {
       if (S.autoStop) S.autoStop();
       S.sched.auto = null;
-      S.autoOn = !!cfg.on; S.autoDry = !!cfg.dry;
-      if (!cfg.on) return;
+      S.autoOn = !!cfg.on && S.role !== 'off'; S.autoDry = !!cfg.dry;
+      if (!S.autoOn) return;
       let alive = true, seq = 0, me = null;
       S.autoStop = () => { alive = false; };
       const ask = (payload) => new Promise((resolve) => {
@@ -1133,7 +1160,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
             const same = lastElig.filter((z) => z.item.itemId === a.itemId);
             a.diag = same.length ? same.map((z) => `${z.origem}${z.podeListar === true ? '' : ' bloqueado'}${z.motivo ? ' (' + z.motivo + ')' : ''} runas[${rk(z.item.opcoes)}]`).join('; ') + ` | quero [${rk(a.opcoes)}]`
               : `nenhum ${a.nome} no inventário do mercado (${lastElig.length} itens lidos): ainda no Correio?`;
-            if (bagDeadline && a.kind !== 'fung') await nudgeBag();   // not visible yet: make the market re-read the bag (once per cycle)
+            if (bagDeadline && a.kind !== 'fung' && S.role === 'main') await nudgeBag();   // conta 2: never lists its own things, not even a placeholder   // not visible yet: make the market re-read the bag (once per cycle)
             await sleep(Date.now() < bagDeadline ? rnd(10000, 14000) : rnd(4000, 7000)); continue;
           }
           try {
@@ -1170,14 +1197,16 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
           try {
             if (!NET.paused && S.auth) {
               S.work.add('auto');
-              if (!me) me = (await api(API + 'rmt/eu', 'auto')).personagens.find((p) => p.noJogo).id;
+              const eu = await api(API + 'rmt/eu', 'auto'), pc = (eu.personagens || []).find((p) => p.noJogo) || {};
+              if (!me) me = pc.id;
+              const who = { acct: S.charId || me, nome: S.charNome || pc.nome || '', zeny: pc.zeny };
               const mine = ((await api(API + 'rmt/minhas/listagens?status=ATIVA', 'auto')).itens || []).map(slimL);
               const bag = (await bagRows()).map(slimB);
-              let p1 = await ask({ mine, bag });
+              let p1 = await ask({ ...who, mine, bag });
               if (p1 && p1.on && p1.needRivals) {
                 const rivals = {};
                 for (const id of p1.needRivals) { const s = await api(API + 'rmt/mercado/item/' + id + '?moeda=ZENY', 'auto'); rivals[id] = (s.especiais || []).map(slimR); }
-                p1 = await ask({ mine, bag, rivals });
+                p1 = await ask({ ...who, mine, bag, rivals });
               }
               const acts = (p1 && p1.actions) || [];
               S.autoSoon = (p1 && p1.soonMin) || 0;
@@ -1219,7 +1248,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
                 if (S.nudgeRes) { results.push(S.nudgeRes); S.nudgeRes = null; }
                 // a buy that went through but could not be listed is still a buy: report it as bought (the next cycle lists it)
                 for (const r of results) if (r.type === 'buy' && r.bought && !r.ok) { r.ok = true; r.newListingId = null; }
-                send('auto-report', { results: results.map(({ type, nome, to, why, tradeId, newListingId, ok, error, boughtAt }) => ({ type, nome, to, why, tradeId, newListingId, ok, error, boughtAt })) });
+                send('auto-report', { acct: S.charId || me, results: results.map(({ type, nome, to, why, tradeId, newListingId, ok, error, boughtAt }) => ({ type, nome, to, why, tradeId, newListingId, ok, error, boughtAt })) });
                 const okN = results.filter((r) => r.ok).length;
                 summary = `Piloto: ${okN} de ${results.length} ação(ões) feita(s): ` + results.filter((r) => r.ok && r.type !== 'placeholder').map((r) => `${{ pull: 'retirei', list: 'anunciei', listbuy: 'anunciei', buy: 'comprei', reprice: 'baixei' }[r.type] || r.type} ${r.nome}${r.to ? ' a ' + Math.round(r.to / 1000) + 'k' : ''}`).join(', ');
               }
@@ -1242,7 +1271,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
               }
               let events = [];
               try { events = (await api(API + 'rmt/minhas/historico', 'auto')).eventos || []; } catch (e) {}
-              if (listings.length) send('mine', { at: Date.now(), listings, events, counts, complete });
+              if (listings.length) send('mine', { acct: S.charId || me, at: Date.now(), listings, events, counts, complete });
             }
           } catch (e) {}
           S.work.delete('auto');
@@ -1272,6 +1301,47 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
       }
     };
     const summary = { at: Date.now() };
+
+    /* ---------- alerts: every ~3 min, my market history (one read) -> the server; back come the alerts of both accounts
+       (sales, buys, pieces to trade over to conta 2), shown here with a sound. ---------- */
+    (function startAlerts() {
+      if (S.alertStop) S.alertStop();
+      let alive = true; S.alertStop = () => { alive = false; };
+      let lastTr = '';
+      const beep = () => { try { const c = new (window.AudioContext || window.webkitAudioContext)(), o = c.createOscillator(), g = c.createGain();
+        o.frequency.value = 880; g.gain.value = 0.06; o.connect(g); g.connect(c.destination); o.start(); o.frequency.setValueAtTime(1320, c.currentTime + 0.12); o.stop(c.currentTime + 0.25); setTimeout(() => c.close(), 600); } catch (e) {} };
+      (async () => {
+        await sleep(rnd(20000, 40000));
+        while (alive && S.gen === myGen && !pop.closed && !cancelled) {
+          try {
+            if (!NET.paused && S.auth) {
+              let events = null, zeny;
+              try { events = (await api(API + 'rmt/minhas/historico', 'alert')).eventos || []; } catch (e) {}
+              if (S.role === 'alt') { try { zeny = ((await api(API + 'rmt/eu', 'alert')).personagens || []).find((p) => p.noJogo)?.zeny; } catch (e) {} }
+              const r = await rpc('/api/poll', { acct: S.charId, events, zeny });
+              if (r) {
+                const al = r.alerts || [];
+                for (const a of al) say(a.text, 'event');
+                if (al.length) { beep(); try { if (typeof Notification !== 'undefined' && Notification.permission === 'granted') new Notification('RCI', { body: al.map((a) => a.text).join('\n'), tag: 'rci-alert' }); } catch (e) {} }
+                const tr = (r.transfers || []).map((t) => `${t.nome}${t.refino ? ' +' + t.refino : ''} [${t.opcoes.join(', ')}]`).join(' · ');
+                if (tr && tr !== lastTr) say(`📦 Para trocar com a conta 2 (${r.transfers.length}): ${tr}`, 'event');
+                lastTr = tr;
+              }
+            }
+          } catch (e) { if (/cancelado/.test(String(e && e.message))) break; }
+          const next = Date.now() + rnd(150000, 230000);
+          while (alive && S.gen === myGen && !pop.closed && !cancelled && Date.now() < next) await sleep(5000);
+        }
+      })();
+    })();
+
+    // conta 2 (or an ignored character): no market reads, no study, no watch; the autopilot and the alerts run above
+    if (S.role !== 'main') {
+      S.work.delete('sync'); S.ui.setState('ok');
+      status(S.role === 'alt' ? 'Conta 2 pronta ✔ piloto + alertas ligados (deixe esta aba e a do painel abertas)' : 'Só alertas.');
+      while (!cancelled && pop && !pop.closed && S.gen === myGen) await sleep(5000);
+      return;
+    }
 
     /* ---------- 1. whole market list ---------- */
     status('Mercado: lendo lista…');
@@ -1320,7 +1390,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
     } else { complete = false; status('Aviso: não achei a lista dos seus anúncios (abra Mercado > Gerenciar).'); }
     let events = [];
     if (S.tpl.hist) { try { events = ((await api(S.tpl.hist)).eventos || []); } catch (e) { if (String(e.message).includes('Sessão')) throw e; status('Aviso: histórico falhou (' + e.message + ')'); } }
-    send('mine', { at: Date.now(), listings, events, counts, complete });
+    send('mine', { acct: S.charId, at: Date.now(), listings, events, counts, complete });
     summary.listings = listings.length; summary.events = events.length;
     status(`Seus anúncios: ${listings.filter((l) => l.status === 'ATIVA').length} ativos, ${events.length} eventos no histórico.`);
 

@@ -43,7 +43,11 @@ function save(n, v) {
 const DEFAULT_SETTINGS = { delayMs: 350, perPage: 100, deepLimit: 60, deepSold: true, scanMail: false, runeStudy: true, runeStudyHours: 20, watchMin: 60, watch: {}, launchDate: '2026-11-20',
   scanMin: 10, scanGear: 8, netBudget: 150, bag: { listMin: 150000, npcMax: 40000 },
   auto: { on: false, dry: true, fast: true, sellStart: 0.85, sellDrop: 0.12, maxStep: 0.3, raise: true, buyMinRoi: 0.9, everyMin: 75, maxReprice: 4, maxList: 4, maxDay: 60, minNet: 150000, keepFree: 2, autoBuy: true, maxBuysDay: 6, maxSpendDay: 1500000 },
-  lab: { budget: 1000000, maxPositions: 5, maxPerItem: 250000, minSellThrough: 0.3, minMarginPct: 25, maxAgeHours: 24, minRuneDemand: 0.4 } };
+  lab: { budget: 1000000, maxPositions: 5, maxPerItem: 250000, minSellThrough: 0.3, minMarginPct: 25, maxAgeHours: 24, minRuneDemand: 0.4 },
+  // second account ("conta 2"): its own listing slots. Main keeps the pricier deals (resale >= mainMin), the alt buys
+  // resale altMin..altMax with its own zeny; main pieces it cannot list (100 new listings / 24 h) are asked to be traded over.
+  multi: { on: false, mainId: null, altId: null, altNome: '', dayLimit: 100, reserve: 6, mainMin: 2000000, altMin: 500000, altMax: 2000000,
+    altMaxBuysDay: 20, altMaxPerItem: 1200000, altKeepZeny: 100000 } };
 const db = {
   settings: { ...DEFAULT_SETTINGS, ...load('settings', {}) },
   scans: load('scans', []),            // [{id, at, total, count, query, pages}]
@@ -63,9 +67,12 @@ const db = {
   flags: load('flags', {}),            // bag item key (itemId|refino|runes) -> 'manter' | 'vender' | 'npc', set on the Mochila badges
   autolog: load('autolog', []),
   cuts: load('cuts', {}),
-  relist: load('relist', {}),           // repriced items whose relisting failed (cancelled, not back on sale yet) -> retried each cycle               // fast-sell: last value/age-based price move per item (itemId|refino|runes) -> {at, from, to}        // autopilot: what it planned/did (newest first)
+  alt: load('alt', { listings: {}, events: {}, counts: null, zeny: null, seenAt: 0, nome: '' }),   // conta 2: its own listings + history, kept apart from main's
+  lim: load('lim', { created: { main: {}, alt: {} }, hit: {} }),   // listings created per account (not yet in the history) + last "limite-de-listagens"
+  alerts: load('alerts', { list: [], seen: {} }),                    // sales / buys / transfer requests shown in the game tabs
+  relist: load('relist', {}),          // repriced items whose relisting failed (cancelled, not back on sale yet) -> retried each cycle               // fast-sell: last value/age-based price move per item (itemId|refino|runes) -> {at, from, to}        // autopilot: what it planned/did (newest first)
 };
-queueMicrotask(() => { linkTrades(); save('trades', db.trades); });
+queueMicrotask(() => { linkTrades(); linkTrades(Date.now(), 'alt'); save('trades', db.trades); });
 
 /* Official server launch: everything before it is beta economy and must not shape prices or stats.
    Data stays on disk; it is filtered out of every calculation and view. Midnight in Brazil (UTC-3). */
@@ -160,65 +167,123 @@ function ingestMails(p) {
   return { added, total: Object.keys(db.mails).length };
 }
 
-function ingestMine(p) {
+// acct 'alt' = conta 2: its listings and history live in db.alt, never mixed into main's
+function ingestMine(p, acct = 'main') {
   const at = p.at || Date.now();
+  const st = acct === 'alt' ? db.alt : db;
   // Listings: an ad no longer returned as ATIVA keeps its last status until seen again.
   const activeNow = new Set();
   for (const l of p.listings || []) {
-    const prev = db.listings[l.id];
-    db.listings[l.id] = { ...prev, ...l, firstSeen: prev?.firstSeen || at, lastSeen: at };
+    const prev = st.listings[l.id];
+    st.listings[l.id] = { ...prev, ...l, firstSeen: prev?.firstSeen || at, lastSeen: at };
     if (l.status === 'ATIVA') activeNow.add(l.id);
   }
-  if (p.complete) for (const l of Object.values(db.listings)) if (l.status === 'ATIVA' && !activeNow.has(l.id)) l.status = 'SUMIU';
-  let added = 0;
+  if (p.complete) for (const l of Object.values(st.listings)) if (l.status === 'ATIVA' && !activeNow.has(l.id)) l.status = 'SUMIU';
+  let added = 0; const sales = [];
   for (const e of p.events || []) {
     const k = `${e.tipo}|${e.em}|${e.listagemId || ''}`;
-    if (!db.events[k]) { db.events[k] = { key: k, ...e }; added++; }
+    if (!st.events[k]) { st.events[k] = { key: k, ...e }; added++; if (e.tipo === 'VENDA') sales.push(e); }
   }
-  if (p.counts) db.counts = { ...p.counts, at };
-  linkTrades(at);
+  if (p.counts) st.counts = { ...p.counts, at };
+  linkTrades(at, acct);
+  saleAlerts(acct, sales);
   save('trades', db.trades);
-  save('listings', db.listings); save('events', db.events); save('counts', db.counts);
+  if (acct === 'alt') save('alt', db.alt);
+  else { save('listings', db.listings); save('events', db.events); save('counts', db.counts); }
   return { listings: (p.listings || []).length, eventsAdded: added };
 }
 
+/* ---------------- accounts (conta 2) ---------------- */
+const multiCfg = () => ({ ...DEFAULT_SETTINGS.multi, ...(db.settings.multi || {}) });
+const acctOfT = (t) => t.acct || 'main';
+/* Which account a game tab is. Old game code sends no account -> main, as before. The main account is recognised by
+   its listings (their ids are already in main's records); any other character becomes conta 2, active only when
+   "multi" is switched on. A third character is ignored ('off'). */
+function roleOf(acct, ids) {
+  if (acct == null || acct === '') return 'main';
+  acct = String(acct);
+  const m = { ...(db.settings.multi || {}) };
+  if (m.mainId === acct) return 'main';
+  if (m.altId === acct) return multiCfg().on ? 'alt' : 'off';
+  if (!m.mainId) {
+    if (!Array.isArray(ids)) return 'main';   // nothing to tell by yet: behave as before
+    const active = Object.values(db.listings).some((l) => l.status === 'ATIVA');
+    if (ids.some((id) => db.listings[id]) || !active) { db.settings.multi = { ...m, mainId: acct }; save('settings', db.settings); return 'main'; }
+  }
+  if (!m.altId) { db.settings.multi = { ...m, altId: acct }; save('settings', db.settings); return multiCfg().on ? 'alt' : 'off'; }
+  return 'off';
+}
+const altOnline = () => Date.now() - (db.alt.seenAt || 0) < 2 * 36e5;
+/* New listings left in the game's rolling 24 h limit (100 per account): the history's LISTAGEM events plus the ones
+   created since the last history read. A "limite-de-listagens" answer in the last 30 min means none left, whatever the count says. */
+function listBudget(acct) {
+  const M = multiCfg(), now = Date.now(), E = acct === 'alt' ? db.alt.events : db.events;
+  const ids = new Set(Object.values(E).filter((e) => e.tipo === 'LISTAGEM' && now - (e.em || 0) < 864e5).map((e) => e.listagemId || e.key));
+  const C = ((db.lim.created ||= {})[acct] ||= {});
+  for (const [id, t] of Object.entries(C)) { if (now - t > 864e5) delete C[id]; else ids.add(id); }
+  const hit = (db.lim.hit || {})[acct] || 0;
+  let left = M.dayLimit - ids.size;
+  if (now - hit < 30 * 60000) left = Math.min(left, 0);
+  return { used: ids.size, left, limit: M.dayLimit, hitAt: hit || null };
+}
+const kz = (v) => v >= 1e6 ? (v / 1e6).toFixed(v >= 1e7 ? 0 : 2).replace(/\.?0+$/, '').replace('.', ',') + 'M' : Math.round(v / 1000) + 'k';
+function pushAlert(acct, kind, text, key) {
+  const A = db.alerts;
+  if (key && A.list.some((a) => a.key === key)) return;
+  A.list.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), at: Date.now(), acct, kind, text, key: key || null });
+  A.list = A.list.slice(0, 200);
+  save('alerts', A);
+}
+// a sale in the history -> one alert (only recent ones: the first read of an account brings its whole history)
+function saleAlerts(acct, sales) {
+  for (const e of sales) {
+    if (Date.now() - (e.em || 0) > 6 * 36e5) continue;
+    const t = Object.values(db.trades).find((x) => x.newListingId && x.newListingId === e.listagemId);
+    const nome = t?.nome || String(e.resumo || '').replace(/^Vendido:\s*/, '') || 'item';
+    pushAlert(acct, 'venda', `💰 Vendido${acct === 'alt' ? ' (conta 2)' : ''}: ${nome} por ${kz(e.valorMinor || 0)}${t && t.buyPrice ? ` · lucro ${kz((e.valorMinor || 0) - t.buyPrice)}` : ''}`, 'venda|' + e.listagemId);
+  }
+}
+
 /* Trading lab: link each position to its relisted listing (same item and price, listed after the purchase; runes break ties,
-   since the inventory and the market word some runes differently), then close it with the real net once that listing sells. */
-function linkTrades(at = Date.now()) {
+   since the inventory and the market word some runes differently), then close it with the real net once that listing sells.
+   Each account's positions are linked only to that account's own listings and history. */
+function linkTrades(at = Date.now(), acct = 'main') {
   const rkey = (o) => (o || []).map((x) => String(x.texto || '').replace(/[^0-9+%-]/g, '')).sort().join('|');
-  for (const t of Object.values(db.trades)) {
+  const LS = acct === 'alt' ? db.alt.listings : db.listings, EV = acct === 'alt' ? db.alt.events : db.events;
+  const mineT = Object.values(db.trades).filter((t) => acctOfT(t) === acct);
+  for (const t of mineT) {
     if (t.newListingId || t.status !== 'anunciado') continue;
     const used = new Set(Object.values(db.trades).map((x) => x.newListingId).filter(Boolean));
-    const c = Object.values(db.listings).filter((l) => !used.has(l.id) && l.itemId === t.itemId && l.precoMinor === t.targetPrice && (l.criadaEm || 0) >= (t.boughtAt || t.openedAt) - 60000);
+    const c = Object.values(LS).filter((l) => !used.has(l.id) && l.itemId === t.itemId && l.precoMinor === t.targetPrice && (l.criadaEm || 0) >= (t.boughtAt || t.openedAt) - 60000);
     const m = c.find((l) => rkey(l.opcoes) === rkey(t.opcoes)) || (c.length === 1 ? c[0] : null);
     if (m) { t.newListingId = m.id; t.opcoes = m.opcoes; }
   }
   // Positions you listed yourself (any price), or relisted after cancelling: same item + same runes, listed after the
   // purchase. Without this the autopilot keeps trying to list an item that is already on sale or sold (2026-12-03:
   // 4 positions sold or listed by hand stayed "comprado" and failed every cycle with "ainda no Correio?").
-  for (const t of Object.values(db.trades)) {
+  for (const t of mineT) {
     if (!['comprado', 'anunciado'].includes(t.status) || !(t.opcoes || []).length) continue;
-    const cur = t.newListingId && db.listings[t.newListingId];
+    const cur = t.newListingId && LS[t.newListingId];
     if (cur && cur.status !== 'CANCELADA') continue;
     const used = new Set(Object.values(db.trades).filter((x) => x !== t).map((x) => x.newListingId).filter(Boolean));
     const since = (t.boughtAt || t.openedAt || 0) - 60000;
-    const c = Object.values(db.listings).filter((l) => !used.has(l.id) && l.id !== t.listingId && l.id !== t.newListingId && l.itemId === t.itemId && (l.criadaEm || 0) >= since
+    const c = Object.values(LS).filter((l) => !used.has(l.id) && l.id !== t.listingId && l.id !== t.newListingId && l.itemId === t.itemId && (l.criadaEm || 0) >= since
       && l.status !== 'CANCELADA' && rkey(l.opcoes) === rkey(t.opcoes)).sort((a, b) => (b.criadaEm || 0) - (a.criadaEm || 0));
     if (!c.length) continue;
     const m = c[0];
     Object.assign(t, { newListingId: m.id, opcoes: m.opcoes, status: 'anunciado', listedAt: m.criadaEm, targetPrice: m.precoMinor, note: `Anunciado por você a ${m.precoMinor} (ligado pelo item e runas)` });
     delete t.listTries; delete t.listTriedAt;
   }
-  for (const t of Object.values(db.trades)) {
+  for (const t of mineT) {
     if (!t.newListingId || t.status === 'vendido') continue;
-    const l = db.listings[t.newListingId];
+    const l = LS[t.newListingId];
     if (l && l.status === 'VENDIDA') {
-      const ev = Object.values(db.events).find((e) => e.tipo === 'VENDA' && e.listagemId === t.newListingId);
+      const ev = Object.values(EV).find((e) => e.tipo === 'VENDA' && e.listagemId === t.newListingId);
       t.status = 'vendido'; t.soldAt = ev?.em || at; t.net = ev?.valorMinor ?? l.liquidoMinor ?? Math.round((l.precoMinor || 0) * 0.95); t.profit = t.net - t.buyPrice;
     }
   }
-  const evs = Object.values(db.events);
-  for (const t of Object.values(db.trades)) {
+  const evs = Object.values(EV);
+  for (const t of mineT) {
     // the market's own history is the truth: a COMPRA event means the buy went through even if the command reported
     // a failure (session dropped mid-way), and a VENDA event closes the position even if its listing was never linked
     if ((t.status === 'falhou' || t.status === 'comprando') && !t.boughtAt) {
@@ -525,7 +590,7 @@ function scanDeals(p, dry = false) {
   const itemOf = (id) => db.items[id + '|ZENY'] || {};
   const live = new Map();   // itemId -> Set of listing ids on sale right now (to see how fast deals vanish)
   // the game does not flag our own runed listings as "minha" in this read: skip them by id (they still count as rivals)
-  const mine = new Set([...Object.keys(db.listings), ...Object.values(db.trades).map((t) => t.newListingId).filter(Boolean)]);
+  const mine = new Set([...Object.keys(db.listings), ...Object.keys(db.alt.listings), ...Object.values(db.trades).map((t) => t.newListingId).filter(Boolean)]);
   for (const [idS, list] of Object.entries(p.gear || {})) {
     const id = Number(idS), m = itemOf(id);
     live.set(id, new Set(list.map((l) => l.id)));
@@ -751,12 +816,18 @@ function estimate(p) {
 }
 const rivalSeen = new Map();
 let lastPlan = (() => { try { return JSON.parse(fs.readFileSync(path.join(DATA, 'lastplan.json'), 'utf8')); } catch { return []; } })();             // the last action list handed to the game tab (a report only carries name + price)   // itemId -> when its live rivals were last read (fast mode rotates through all my listings)
+let lastPlanAlt = (() => { try { return JSON.parse(fs.readFileSync(path.join(DATA, 'lastplan-alt.json'), 'utf8')); } catch { return []; } })();
 function autoPlan(p) {
   const cfg = autoCfg();
   if (!cfg.on) return { on: false };
+  const role = roleOf(p.acct, Array.isArray(p.mine) ? p.mine.map((l) => l.id) : null);
+  if (role === 'off') return { on: false, role, why: 'conta 2 desligada (Piloto › Conta 2) ou personagem desconhecido' };
+  if (role === 'alt') return altPlan(p, cfg);
   const now = Date.now();
+  const M = multiCfg(), multiOn = M.on && !!M.altId;
+  const isMainT = (t) => acctOfT(t) === 'main';
   const hedgeIds = new Set((db.settings.hedge || []).map((h) => h.listingId).filter(Boolean));
-  const tradeBy = new Map(Object.values(db.trades).filter((t) => t.newListingId).map((t) => [t.newListingId, t]));
+  const tradeBy = new Map(Object.values(db.trades).filter((t) => t.newListingId && isMainT(t)).map((t) => [t.newListingId, t]));
   const mine = (p.mine || []).filter((l) => l.status === undefined || l.status === 'ATIVA');
   const isNudge = (l) => (l.quantidade || 1) === 1 && l.precoMinor === 9999999;
   // value of a piece, for floors and bag prices: the (capped) rune model, the market base price for plain items
@@ -776,8 +847,8 @@ function autoPlan(p) {
   // inventory and the market word some runes differently.
   const numKey = (id, o) => id + '#' + (o || []).map((x) => String(x.texto || x).replace(/[^0-9+%-]/g, '')).sort().join('|');
   const pending = new Map();
-  for (const t of Object.values(db.trades)) if (t.status === 'comprado') { const k = numKey(t.itemId, t.opcoes); pending.set(k, (pending.get(k) || 0) + 1); }
-  for (const e of Object.values(db.relist)) { const k = numKey(e.itemId, e.opcoes); pending.set(k, (pending.get(k) || 0) + 1); }
+  for (const t of Object.values(db.trades)) if (t.status === 'comprado' && isMainT(t)) { const k = numKey(t.itemId, t.opcoes); pending.set(k, (pending.get(k) || 0) + 1); }
+  for (const e of Object.values(db.relist)) if (acctOfT(e) === 'main') { const k = numKey(e.itemId, e.opcoes); pending.set(k, (pending.get(k) || 0) + 1); }
   const isPending = (x) => { const k = numKey(x.itemId, x.opcoes), n = pending.get(k) || 0; if (!n) return false; pending.set(k, n - 1); return true; };
   const nameOf = (id) => (db.items[id + '|ZENY'] || {}).nome || '#' + id;
   const flagged = new Map();          // key -> { nome, why } for the bag pieces marked "vender"
@@ -804,7 +875,17 @@ function autoPlan(p) {
     return { on: true, dry: !!cfg.dry, needRivals: need.slice(0, 8) };
   }
   for (const id of Object.keys(p.rivals)) rivalSeen.set(Number(id), now);
-  const ownIds = new Set(mine.map((l) => l.id).concat(Object.values(db.trades).map((t) => t.listingId)));
+  // conta 2's listings are ours too: never undercut them as if they were a rival
+  const ownIds = new Set(mine.map((l) => l.id).concat(Object.values(db.trades).map((t) => t.listingId), Object.keys(db.alt.listings)));
+  /* The game takes at most 100 new listings per account in 24 h (every reprice is a new listing). Pieces already bought
+     come first; reprices, bag listings and new buys only use what is left above a small reserve. (2026-12-04: 4 bought
+     pieces sat unlisted for hours with "HTTP 409 limite-de-listagens" while the autopilot kept buying.) */
+  const lb = listBudget('main');
+  const isAsked = (t) => t.transfer && t.transfer.state === 'pedido';
+  const relistMain = Object.values(db.relist).filter((e) => acctOfT(e) === 'main' && (e.tries || 0) < 12);
+  const waitingMain = Object.values(db.trades).filter((t) => t.auto && isMainT(t) && t.status === 'comprado' && !isAsked(t));
+  let room = lb.left - relistMain.length - waitingMain.length;
+  const spare = () => room > M.reserve;
   const cheapestFor = (x) => {
     const L = p.rivals[x.itemId]; if (!L) return undefined;   // not read this cycle
     const r = L.filter((a) => !ownIds.has(a.id) && (a.qtd || 1) === 1 && (a.refino || 0) >= (x.refino || 0) && (!hasCardIn(x.cartas) || hasCardIn(a.cartas)) && atLeast(a.opcoes, x.opcoes)).map((a) => a.precoMinor);
@@ -836,9 +917,9 @@ function autoPlan(p) {
   // reprices
   let reprices = 0, cutsTouched = false;
   // while an earlier reprice is still waiting to be relisted, change no more prices (each change takes the item off sale for a moment)
-  const relistWait = Object.values(db.relist).some((e) => (e.tries || 0) < 12);
+  const relistWait = Object.values(db.relist).some((e) => acctOfT(e) === 'main' && (e.tries || 0) < 12);
   for (const l of own) {
-    if (reprices >= cfg.maxReprice || relistWait) break;
+    if (reprices >= cfg.maxReprice || relistWait || !spare()) break;
     if ((l.travadaAte || 0) > now || pulled.has(l.id)) continue;
     const t = tradeBy.get(l.id), c = cheapestFor(l);
     const age = now - (l.criadaEm || now), held = t ? now - (t.boughtAt || t.openedAt || now) : 0;
@@ -851,7 +932,7 @@ function autoPlan(p) {
       if (!r || r.wait) continue;
       if (!cfg.dry) { db.cuts[r.ck] = { at: now, from: l.precoMinor, to: r.to }; cutsTouched = true; }
       actions.push({ type: 'reprice', listingId: l.id, itemId: l.itemId, nome: l.nome, refino: l.refino || 0, opcoes: l.opcoes || [], cartas: l.cartas || [], from: l.precoMinor, to: r.to, tradeId: t ? t.id : null, why: r.why });
-      reprices++;
+      reprices++; room--;
       continue;
     }
     if (t && held > 7 * 864e5) { to = Math.max(floor, nice(l.precoMinor * 0.7)); why = '7 dias desde a compra: ponto de equilíbrio'; }
@@ -860,14 +941,14 @@ function autoPlan(p) {
     if (to == null || to >= l.precoMinor) continue;
     if (to < floor) { if (l.precoMinor <= floor) continue; to = floor; why += ' (no piso)'; }
     actions.push({ type: 'reprice', listingId: l.id, itemId: l.itemId, nome: l.nome, refino: l.refino || 0, opcoes: l.opcoes || [], cartas: l.cartas || [], from: l.precoMinor, to, tradeId: t ? t.id : null, why });
-    reprices++;
+    reprices++; room--;
   }
   // new listings from the bag, within the free slots (cancelled+relisted ones keep their slot)
   const pulls = actions.filter((a) => a.type === 'pull').length;
   let free = 50 - mine.length + pulls - cfg.keepFree, lists = 0;
   for (const x of sellable) {
     const F = flagged.get(x.key);
-    if (lists >= cfg.maxList || free <= 0) { if (F) F.why = free <= 0 ? 'sem vaga livre no mercado (50 anúncios)' : 'limite de anúncios por ciclo: próximo ciclo'; continue; }
+    if (lists >= cfg.maxList || free <= 0 || !spare()) { if (F) F.why = free <= 0 ? 'sem vaga livre no mercado (50 anúncios)' : !spare() ? `limite do jogo: ${lb.used}/${lb.limit} anúncios novos em 24 h` : 'limite de anúncios por ciclo: próximo ciclo'; continue; }
     const c = cheapestFor(x);
     if (c === undefined) { if (F) F.why = 'lendo o mercado: próximo ciclo'; continue; }   // rivals not read: next cycle
     const minL = Math.max(30000, bagCfg().listMin || 0);
@@ -881,35 +962,56 @@ function autoPlan(p) {
     if (price < floor && x.flag !== 'vender') continue;
     if (F) F.why = 'anunciando a ' + Math.round(price / 1000) + 'k';
     actions.push({ type: 'list', itemId: x.itemId, nome: (db.items[x.itemId + '|ZENY'] || {}).nome || '#' + x.itemId, refino: x.refino, opcoes: x.opcoes, cartas: x.cartas, key: x.key, to: price, why: x.flag === 'vender' ? 'marcado "vender"' : `vale ~${x.vd.net} líquido` });
-    lists++; free--;
+    lists++; free--; room--;
   }
   // stackables the autopilot bought to resell: 48 h without selling -> -10% a unit (never under cost / 0.95)
   for (const l of mine) {
     const t = tradeBy.get(l.id);
-    if (!t || t.kind !== 'fung' || reprices >= cfg.maxReprice || (l.travadaAte || 0) > now || now - (l.criadaEm || now) < 48 * 36e5) continue;
+    if (!t || t.kind !== 'fung' || reprices >= cfg.maxReprice || !spare() || (l.travadaAte || 0) > now || now - (l.criadaEm || now) < 48 * 36e5) continue;
     const q = l.quantidade || 1, unit = l.precoMinor / q, floor = Math.ceil(t.buyPrice / q / 0.95);
     const to = Math.max(floor, nice(unit * 0.9));
     if (to >= unit) continue;
     actions.push({ type: 'reprice', listingId: l.id, itemId: l.itemId, nome: l.nome, refino: 0, opcoes: [], cartas: [], qty: q, from: Math.round(unit), to, tradeId: t.id, why: '48 h sem vender: -10%' });
-    reprices++;
+    reprices++; room--;
   }
   // pieces the autopilot bought but could not list yet
   // a reprice cancels the listing and relists it; when the item had not reached the market's inventory yet, it is
   // off sale. Retry it every cycle (the game tab collects the mail first) until it is back, up to 8 tries.
-  for (const e of Object.values(db.relist)) if ((e.tries || 0) < 12 && now - (e.lastTry || 0) > 2 * 60000)
-    actions.push({ type: 'listbuy', tradeId: 'relist:' + e.k, tries: Math.min(1, e.tries || 0), kind: 'gear', itemId: e.itemId, nome: e.nome, refino: e.refino || 0, opcoes: e.opcoes || [], qty: 1, to: e.to, why: 'relistar depois do ajuste de preço' });
-  for (const t of Object.values(db.trades)) if (t.auto && t.status === 'comprado' && !((t.listTries || 0) >= 3 && now - (t.listTriedAt || 0) < 3 * 36e5)) actions.push({ type: 'listbuy', tradeId: t.id, tries: t.listTries || 0, kind: t.kind, itemId: t.itemId, nome: t.nome, refino: t.refino || 0, opcoes: t.opcoes || [], qty: t.qty || 1, to: t.targetPrice, why: 'comprado antes, ainda sem anúncio' });
+  // (only as many as the 24 h limit still allows: past it every try is a 409 and the piece waits, or goes to conta 2)
+  let lbLeft = Math.max(0, lb.left);
+  for (const e of relistMain) if (now - (e.lastTry || 0) > 2 * 60000 && lbLeft > 0) {
+    actions.push({ type: 'listbuy', tradeId: 'relist:' + e.k, tries: Math.min(1, e.tries || 0), kind: 'gear', itemId: e.itemId, nome: e.nome, refino: e.refino || 0, opcoes: e.opcoes || [], qty: 1, to: e.to, why: 'relistar depois do ajuste de preço' }); lbLeft--; }
+  const stuck = [];
+  for (const t of waitingMain) {
+    if (lbLeft <= 0) { stuck.push(t); continue; }
+    if ((t.listTries || 0) >= 3 && now - (t.listTriedAt || 0) < 3 * 36e5) continue;
+    actions.push({ type: 'listbuy', tradeId: t.id, tries: t.listTries || 0, kind: t.kind, itemId: t.itemId, nome: t.nome, refino: t.refino || 0, opcoes: t.opcoes || [], qty: t.qty || 1, to: t.targetPrice, why: 'comprado antes, ainda sem anúncio' }); lbLeft--;
+  }
+  // pieces main cannot list (limit reached) -> ask for a trade to conta 2 (gear only; the game tab shows the list)
+  if (multiOn && !cfg.dry) {
+    let asked = 0;
+    for (const t of stuck) if (t.kind === 'gear') {
+      t.transfer = { state: 'pedido', at: now }; t.note = 'Piloto: limite de 100 anúncios/24 h na conta principal: troque para a conta 2';
+      pushAlert('main', 'transferir', `📦 Mande para a conta 2: ${t.nome}${t.refino ? ' +' + t.refino : ''} (${(t.opcoes || []).map((o) => o.texto || o).join(', ')})`, 'tr|' + t.id); asked++;
+    }
+    // a request nobody acted on for 12 h goes back to main (it lists it once the limit frees up)
+    for (const t of Object.values(db.trades)) if (isAsked(t) && isMainT(t) && now - t.transfer.at > 12 * 36e5) { delete t.transfer; asked++; }
+    if (asked) save('trades', db.trades);
+  }
   // buys: fresh scanner deals (found in the last 30 min), inside the lab limits and the daily caps
   if (cfg.autoBuy) {
     const lab = { ...DEFAULT_SETTINGS.lab, ...(db.settings.lab || {}) };
     const d0 = new Date(); d0.setUTCHours(0, 0, 0, 0);
     const T = Object.values(db.trades), openT = T.filter((t) => !['vendido', 'cancelado', 'falhou'].includes(t.status));
     let used = openT.reduce((a, t) => a + (t.buyPrice || 0), 0), positions = openT.length;
-    const todays = T.filter((t) => t.auto && t.openedAt >= d0.getTime() && t.status !== 'falhou');
+    const todays = T.filter((t) => t.auto && isMainT(t) && !t.transfer && t.openedAt >= d0.getTime() && t.status !== 'falhou');
     let buys = todays.length, spent = todays.reduce((a, t) => a + (t.buyPrice || 0), 0);
     const fresh = db.deals.list.filter((d) => d.status === 'aberta' && now - d.at < 30 * 60000).sort((a, b) => b.score - a.score);
+    // with conta 2 online, main keeps the pricier pieces (fewer listings per zeny) and leaves the rest to it
+    const bandMin = multiOn && altOnline() ? M.mainMin : 0;
     for (const d of fresh) {
-      if (buys >= cfg.maxBuysDay || free <= 0 || positions >= lab.maxPositions) break;
+      if (buys >= cfg.maxBuysDay || free <= 0 || positions >= lab.maxPositions || !spare()) break;
+      if (d.kind === 'gear' && (d.resale || 0) < bandMin) continue;
       const cost = d.kind === 'fung' ? d.cost : d.price;
       if (!(cost > 0) || cost > lab.maxPerItem || used + cost > lab.budget || spent + cost > cfg.maxSpendDay) continue;
       if (T.some((t) => t.listingId === d.id)) continue;
@@ -925,7 +1027,7 @@ function autoPlan(p) {
         listings: d.kind === 'fung' ? d.listings.map((a) => ({ id: a.id, unit: a.unit, qtd: a.qtd })) : [{ id: d.id, unit: d.price, qtd: 1 }], qty, from: cost, to: d.resale,
         why: d.kind === 'fung' ? `${qty} un. 10%+ abaixo da média de 3 dias` : `oferta ${d.tier}: lucro ~${d.profit}` });
       if (!cfg.dry) d.status = 'comprando';
-      buys++; spent += cost; used += cost; positions++; free--;
+      buys++; spent += cost; used += cost; positions++; free--; room--;
     }
     if (!cfg.dry && actions.some((a) => a.type === 'buy')) { save('trades', db.trades); save('deals', db.deals); }
   }
@@ -935,15 +1037,26 @@ function autoPlan(p) {
   const plan = actions.slice(0, Math.max(0, writesLeft));
   lastPlan = plan; save('lastplan', plan);
   autoLog({ kind: cfg.dry ? 'simulado' : 'plano', actions: plan.map(({ type, nome, from, to, why }) => ({ type, nome, from, to, why })) });
-  return { on: true, dry: !!cfg.dry, actions: plan, soonMin: !cfg.dry && (Object.values(db.relist).some((e) => (e.tries || 0) < 12) || plan.some((a) => a.type === 'reprice')) ? 3 : 0 };
+  return { on: true, dry: !!cfg.dry, role: 'main', actions: plan, budget: lb, soonMin: !cfg.dry && (relistMain.length || plan.some((a) => a.type === 'reprice')) ? 3 : 0 };
 }
 function autoReport(p) {
   const res = p.results || []; let listbuyTouched = false, relistTouched = false;
+  const M = multiCfg(), acct = p.acct != null && M.altId && String(p.acct) === M.altId ? 'alt' : 'main';
+  const planOf = acct === 'alt' ? lastPlanAlt : lastPlan;
+  // every new listing counts against the account's 24 h limit until the history shows it; a 409 means none left
+  const C = ((db.lim.created ||= {})[acct] ||= {});
+  for (const r of res) if (r.ok && r.newListingId) C[typeof r.newListingId === 'string' && r.newListingId !== 'ok' ? r.newListingId : 'x' + Date.now() + Math.random()] = Date.now();
+  if (res.some((r) => /limite-de-listagens/.test(r.error || ''))) (db.lim.hit ||= {})[acct] = Date.now();
+  save('lim', db.lim);
+  for (const r of res) if (r.type === 'buy' && r.ok && r.tradeId && db.trades[r.tradeId]) {
+    const t = db.trades[r.tradeId];
+    pushAlert(acct, 'compra', `🛒 Comprei${acct === 'alt' ? ' (conta 2)' : ''}: ${t.nome}${t.refino ? ' +' + t.refino : ''} por ${kz(t.buyPrice)} · revenda ~${kz(t.targetPrice)}`, 'compra|' + t.id);
+  }
   for (const r of res) {
     // a reprice whose relist failed: the item is off sale -> queue it for relisting
     if (r.type === 'reprice' && !r.ok && /não apareceu/.test(r.error || '')) {
-      const a = lastPlan.find((x) => x.type === 'reprice' && x.nome === r.nome && x.to === r.to);
-      if (a) { const k = rkey(a.itemId, a.refino, a.opcoes) + '#' + a.listingId; db.relist[k] = { k, itemId: a.itemId, nome: a.nome, refino: a.refino || 0, opcoes: a.opcoes || [], cartas: a.cartas || [], to: a.to, from: a.from, tradeId: a.tradeId || null, tries: 0, at: Date.now() }; relistTouched = true; }
+      const a = planOf.find((x) => x.type === 'reprice' && x.nome === r.nome && x.to === r.to);
+      if (a) { const k = rkey(a.itemId, a.refino, a.opcoes) + '#' + a.listingId; db.relist[k] = { k, acct, itemId: a.itemId, nome: a.nome, refino: a.refino || 0, opcoes: a.opcoes || [], cartas: a.cartas || [], to: a.to, from: a.from, tradeId: a.tradeId || null, tries: 0, at: Date.now() }; relistTouched = true; }
     }
     if (r.type === 'listbuy' && String(r.tradeId || '').startsWith('relist:')) {
       const e = db.relist[r.tradeId.slice(7)]; if (!e) continue;
@@ -968,8 +1081,132 @@ function autoReport(p) {
     else Object.assign(t, { status: 'comprado', boughtAt: r.boughtAt || Date.now(), note: 'Piloto: comprado; anuncio no próximo ciclo (' + (r.error || '') + ')' });
   }
   if (listbuyTouched || res.some((r) => (r.type === 'reprice' || r.type === 'buy') && r.tradeId)) save('trades', db.trades);
-  autoLog({ kind: 'feito', writes: res.reduce((s, r) => s + (r.ok ? (r.type === 'reprice' || r.type === 'buy' ? 2 : 1) : 0), 0), results: res.map(({ type, nome, to, ok, error }) => ({ type, nome, to, ok, error })) });
+  autoLog({ kind: 'feito', acct, writes: res.reduce((s, r) => s + (r.ok ? (r.type === 'reprice' || r.type === 'buy' ? 2 : 1) : 0), 0), results: res.map(({ type, nome, to, ok, error }) => ({ type, nome, to, ok, error })) });
   return { ok: true };
+}
+
+/* Conta 2's autopilot. It manages only the autopilot's own positions on that character (bought there, or traded over
+   from main) and never the character's own gear: no bag listings, no NPC pulls, nothing flagged. It buys the middle
+   band (resale altMin..altMax) with its own zeny, inside the shared lab budget, and lists what arrives from main. */
+function altPlan(p, cfg) {
+  const M = multiCfg(), now = Date.now();
+  db.alt.seenAt = now; if (p.zeny != null) db.alt.zeny = Number(p.zeny) || 0; if (p.nome) db.alt.nome = String(p.nome).slice(0, 40);
+  const isAltT = (t) => acctOfT(t) === 'alt';
+  const tradeBy = new Map(Object.values(db.trades).filter((t) => t.newListingId && isAltT(t)).map((t) => [t.newListingId, t]));
+  const mine = (p.mine || []).filter((l) => l.status === undefined || l.status === 'ATIVA');
+  const isNudge = (l) => (l.quantidade || 1) === 1 && l.precoMinor === 9999999;
+  const numKey = (id, ref, o) => id + '|' + (ref || 0) + '#' + (o || []).map((x) => String(x.texto || x).replace(/[^0-9+%-]/g, '')).sort().join('|');
+  // arrivals: pieces main asked to trade over that are now in this character's bag (same item, refine and rune numbers)
+  const bag = (p.bag || []).filter((b) => b.podeListar === true && !b.motivo && GEAR_C.has(b.categoria) && (b.quantidade || 1) === 1);
+  const inBag = new Map(); for (const b of bag) { const k = numKey(b.itemId, b.refino, b.opcoes); inBag.set(k, (inBag.get(k) || 0) + 1); }
+  for (const t of Object.values(db.trades)) if (isAltT(t) && t.status === 'comprado') { const k = numKey(t.itemId, t.refino, t.opcoes); if (inBag.get(k)) inBag.set(k, inBag.get(k) - 1); }
+  let touched = false;
+  for (const t of Object.values(db.trades)) {
+    if (!(t.transfer && t.transfer.state === 'pedido') || acctOfT(t) !== 'main' || t.status !== 'comprado') continue;
+    const k = numKey(t.itemId, t.refino, t.opcoes); if (!inBag.get(k)) continue;
+    inBag.set(k, inBag.get(k) - 1);
+    Object.assign(t, { acct: 'alt', transfer: { ...t.transfer, state: 'chegou', arrivedAt: now }, note: 'Chegou na conta 2: anuncia lá' });
+    delete t.listTries; delete t.listTriedAt; touched = true;
+    pushAlert('alt', 'chegou', `✅ Chegou na conta 2: ${t.nome}${t.refino ? ' +' + t.refino : ''}, anunciando`, 'chegou|' + t.id);
+  }
+  if (touched) save('trades', db.trades);
+  save('alt', db.alt);
+  const own = mine.filter((l) => !isNudge(l) && tradeBy.has(l.id) && (l.quantidade || 1) === 1).sort((a, b) => (a.criadaEm || 0) - (b.criadaEm || 0));
+  if (!p.rivals) {
+    const need = [...own].sort((a, b) => (rivalSeen.get(a.itemId) || 0) - (rivalSeen.get(b.itemId) || 0)).map((l) => l.itemId);
+    return { on: true, dry: !!cfg.dry, role: 'alt', needRivals: [...new Set(need)].slice(0, 8) };
+  }
+  for (const id of Object.keys(p.rivals)) rivalSeen.set(Number(id), now);
+  const ownIds = new Set(mine.map((l) => l.id).concat(Object.values(db.trades).map((t) => t.listingId), Object.values(db.listings).filter((l) => l.status === 'ATIVA').map((l) => l.id)));
+  const cheapestFor = (x) => {
+    const L = p.rivals[x.itemId]; if (!L) return undefined;
+    const r = L.filter((a) => !ownIds.has(a.id) && (a.qtd || 1) === 1 && (a.refino || 0) >= (x.refino || 0) && (!hasCardIn(x.cartas) || hasCardIn(a.cartas)) && atLeast(a.opcoes, x.opcoes)).map((a) => a.precoMinor);
+    return r.length ? Math.min(...r) : null;
+  };
+  const actions = [];
+  for (const l of mine) if (isNudge(l) && (l.travadaAte || 0) < now - 60000) actions.push({ type: 'pull', listingId: l.id, itemId: l.itemId, nome: l.nome, why: 'anúncio provisório (destravado)' });
+  const lb = listBudget('alt');
+  const relistAlt = Object.values(db.relist).filter((e) => acctOfT(e) === 'alt' && (e.tries || 0) < 12);
+  const waitingAlt = Object.values(db.trades).filter((t) => t.auto && isAltT(t) && t.status === 'comprado');
+  let room = lb.left - relistAlt.length - waitingAlt.length;
+  const spare = () => room > M.reserve;
+  let reprices = 0, cutsTouched = false;
+  for (const l of own) {
+    if (reprices >= cfg.maxReprice || relistAlt.length || !spare()) break;
+    if ((l.travadaAte || 0) > now) continue;
+    const t = tradeBy.get(l.id), c = cheapestFor(l), age = now - (l.criadaEm || now);
+    if (c === undefined && !(age > 24 * 36e5)) continue;
+    const r = sellTarget(l, { c, t, now, cfg });
+    if (!r || r.wait) continue;
+    if (!cfg.dry) { db.cuts[r.ck] = { at: now, from: l.precoMinor, to: r.to }; cutsTouched = true; }
+    actions.push({ type: 'reprice', listingId: l.id, itemId: l.itemId, nome: l.nome, refino: l.refino || 0, opcoes: l.opcoes || [], cartas: l.cartas || [], from: l.precoMinor, to: r.to, tradeId: t.id, why: r.why });
+    reprices++; room--;
+  }
+  let lbLeft = Math.max(0, lb.left);
+  for (const e of relistAlt) if (now - (e.lastTry || 0) > 2 * 60000 && lbLeft > 0) {
+    actions.push({ type: 'listbuy', tradeId: 'relist:' + e.k, tries: Math.min(1, e.tries || 0), kind: 'gear', itemId: e.itemId, nome: e.nome, refino: e.refino || 0, opcoes: e.opcoes || [], qty: 1, to: e.to, why: 'relistar depois do ajuste de preço' }); lbLeft--; }
+  for (const t of waitingAlt) {
+    if (lbLeft <= 0) break;
+    if ((t.listTries || 0) >= 3 && now - (t.listTriedAt || 0) < 3 * 36e5) continue;
+    actions.push({ type: 'listbuy', tradeId: t.id, tries: t.listTries || 0, kind: t.kind, itemId: t.itemId, nome: t.nome, refino: t.refino || 0, opcoes: t.opcoes || [], qty: t.qty || 1, to: t.targetPrice, why: t.transfer ? 'chegou da conta principal' : 'comprado antes, ainda sem anúncio' }); lbLeft--;
+  }
+  // buys: the middle band, paid with this character's zeny (keeps a little for fees)
+  if (cfg.autoBuy) {
+    const lab = { ...DEFAULT_SETTINGS.lab, ...(db.settings.lab || {}) };
+    const d0 = new Date(); d0.setUTCHours(0, 0, 0, 0);
+    const T = Object.values(db.trades), openT = T.filter((t) => !['vendido', 'cancelado', 'falhou'].includes(t.status));
+    let used = openT.reduce((a, t) => a + (t.buyPrice || 0), 0), positions = openT.length;
+    let buys = T.filter((t) => t.auto && isAltT(t) && !t.transfer && t.openedAt >= d0.getTime() && t.status !== 'falhou').length;
+    let wallet = (db.alt.zeny || 0) - M.altKeepZeny;
+    const free0 = 50 - mine.length - M.reserve;
+    let free = free0;
+    const fresh = db.deals.list.filter((d) => d.status === 'aberta' && d.kind === 'gear' && now - d.at < 30 * 60000 && d.resale >= M.altMin && d.resale < M.altMax).sort((a, b) => b.score - a.score);
+    for (const d of fresh) {
+      if (buys >= M.altMaxBuysDay || free <= 0 || positions >= lab.maxPositions || !spare()) break;
+      const cost = d.price;
+      if (!(cost > 0) || cost > M.altMaxPerItem || cost > wallet || used + cost > lab.budget) continue;
+      if (T.some((t) => t.listingId === d.id)) continue;
+      if (!(d.opcoes || []).some((o) => DEAL.topStat.test(String(o.texto || o)))) continue;
+      if (d.criadaEm && now - d.criadaEm > 24 * 36e5) continue;
+      if (d.roi < (d.tier === 'A' ? (cfg.buyMinRoi ?? 0.9) + 0.1 : (cfg.buyMinRoi ?? 0.9))) continue;
+      const id = 't' + now.toString(36) + Math.random().toString(36).slice(2, 6);
+      if (!cfg.dry) db.trades[id] = { id, acct: 'alt', listingId: d.id, itemId: d.itemId, nome: d.nome, icone: d.icone, refino: d.refino || 0, opcoes: d.opcoes || [], cartas: d.cartas || [],
+        buyPrice: cost, targetPrice: d.resale, qty: 1, kind: 'gear', fair: d.fair || d.resale, status: 'comprando', openedAt: now, auto: true, log: [] };
+      actions.push({ type: 'buy', tradeId: cfg.dry ? null : id, kind: 'gear', itemId: d.itemId, nome: d.nome, refino: d.refino || 0, opcoes: d.opcoes || [], cartas: d.cartas || [],
+        listings: [{ id: d.id, unit: d.price, qtd: 1 }], qty: 1, from: cost, to: d.resale, why: `oferta ${d.tier}: lucro ~${d.profit} (conta 2)` });
+      if (!cfg.dry) d.status = 'comprando';
+      buys++; used += cost; wallet -= cost; positions++; free--; room--;
+    }
+    if (!cfg.dry && actions.some((a) => a.type === 'buy')) { save('trades', db.trades); save('deals', db.deals); }
+  }
+  if (cutsTouched) save('cuts', db.cuts);
+  const writesLeft = cfg.maxDay - autoWritesToday();
+  const plan = actions.slice(0, Math.max(0, writesLeft));
+  lastPlanAlt = plan; save('lastplan-alt', plan);
+  autoLog({ kind: cfg.dry ? 'simulado' : 'plano', acct: 'alt', actions: plan.map(({ type, nome, from, to, why }) => ({ type, nome, from, to, why })) });
+  return { on: true, dry: !!cfg.dry, role: 'alt', actions: plan, budget: lb, soonMin: !cfg.dry && (relistAlt.length || plan.some((a) => a.type === 'reprice')) ? 3 : 0 };
+}
+
+/* The game tab asks who it is (main / conta 2 / off) once it has the session. */
+function whoami(p) {
+  const role = roleOf(p.acct, Array.isArray(p.ids) ? p.ids : null);
+  if (role === 'alt') { db.alt.seenAt = Date.now(); if (p.zeny != null) db.alt.zeny = Number(p.zeny) || 0; if (p.nome) db.alt.nome = String(p.nome).slice(0, 40); save('alt', db.alt); }
+  return { role, multi: multiCfg().on };
+}
+/* Every few minutes each game tab sends its market history (one read) and gets back the alerts it has not shown yet
+   (sales, buys and transfer requests of both accounts) plus, on main, the pieces to trade over to conta 2. */
+function poll(p) {
+  const role = roleOf(p.acct, null);
+  if (role === 'off') return { role, alerts: [] };
+  const acct = role === 'alt' ? 'alt' : 'main';
+  if (Array.isArray(p.events) && p.events.length) ingestMine({ at: Date.now(), listings: [], events: p.events, complete: false }, acct);
+  if (acct === 'alt') { db.alt.seenAt = Date.now(); if (p.zeny != null) db.alt.zeny = Number(p.zeny) || 0; save('alt', db.alt); }
+  const seen = (db.alerts.seen ||= {}), key = String(p.acct ?? 'main'), since = seen[key] || Date.now() - 15 * 60000;
+  const alerts = db.alerts.list.filter((a) => a.at > since).reverse().map(({ at, acct: a, kind, text }) => ({ at, acct: a, kind, text }));
+  seen[key] = Date.now(); save('alerts', db.alerts);
+  const transfers = acct === 'main' ? Object.values(db.trades).filter((t) => t.transfer && t.transfer.state === 'pedido' && acctOfT(t) === 'main')
+    .map((t) => ({ nome: t.nome, refino: t.refino || 0, opcoes: (t.opcoes || []).map((o) => o.texto || o), at: t.transfer.at })) : [];
+  return { role, alerts, transfers, budget: listBudget(acct) };
 }
 
 /* The bookmark is only a loader: it opens the dashboard, which sends back the CURRENT sync.js, so updating the
@@ -1012,7 +1249,11 @@ const server = http.createServer(async (req, res) => {
       if (p.kind === 'market') out = ingestMarket(p);
       else if (p.kind === 'details') { out = (p.list || []).map(ingestDetail); save('details', db.details); save('history', db.history); }
       else if (p.kind === 'mails') out = ingestMails(p);
-      else if (p.kind === 'mine') out = ingestMine(p);
+      else if (p.kind === 'mine') {
+        // conta 2's listings go to its own records; an unknown or switched-off character is ignored
+        const role = roleOf(p.acct, (p.listings || []).filter((l) => l.status === 'ATIVA').map((l) => l.id));
+        out = role === 'off' ? { ignored: true } : ingestMine(p, role === 'alt' ? 'alt' : 'main');
+      }
       else if (p.kind === 'tape') out = ingestTape(p);
       else if (String(p.kind).startsWith('runes-')) out = runes.ingest(p);
       else if (p.kind === 'sync-done') { db.syncs.push({ at: Date.now(), ...p.summary }); save('syncs', db.syncs); out = { ok: true }; }
@@ -1023,10 +1264,11 @@ const server = http.createServer(async (req, res) => {
       const p = await readBody(req);
       // auto / lab / bag are merged key by key: a control that sends one setting must not wipe the others
       const next = { ...db.settings };
-      for (const [k, v] of Object.entries(p || {})) next[k] = ['auto', 'lab', 'bag'].includes(k) && v && typeof v === 'object' && !Array.isArray(v) ? { ...(db.settings[k] || {}), ...v } : v;
+      for (const [k, v] of Object.entries(p || {})) next[k] = ['auto', 'lab', 'bag', 'multi'].includes(k) && v && typeof v === 'object' && !Array.isArray(v) ? { ...(db.settings[k] || {}), ...v } : v;
       const clamp = (o, k, lo, hi) => { if (o && o[k] != null) { const n = Number(o[k]); if (isFinite(n)) o[k] = Math.min(hi, Math.max(lo, n)); else delete o[k]; } };
       if (p && p.auto) for (const [k, lo, hi] of [['everyMin', 20, 240], ['maxReprice', 1, 40], ['maxList', 0, 12], ['maxDay', 0, 300], ['sellStart', 0.6, 1.3], ['sellDrop', 0, 0.3], ['maxStep', 0.05, 0.6], ['buyMinRoi', 0.2, 3], ['maxBuysDay', 0, 30], ['maxSpendDay', 0, 50e6], ['minNet', 0, 50e6], ['keepFree', 0, 20]]) clamp(next.auto, k, lo, hi);
-      if (p && p.lab) for (const [k, lo, hi] of [['budget', 0, 200e6], ['maxPositions', 0, 50], ['maxPerItem', 0, 50e6]]) clamp(next.lab, k, lo, hi);
+      if (p && p.lab) for (const [k, lo, hi] of [['budget', 0, 200e6], ['maxPositions', 0, 150], ['maxPerItem', 0, 50e6]]) clamp(next.lab, k, lo, hi);
+      if (p && p.multi) for (const [k, lo, hi] of [['dayLimit', 10, 1000], ['reserve', 0, 50], ['mainMin', 0, 100e6], ['altMin', 0, 100e6], ['altMax', 0, 100e6], ['altMaxBuysDay', 0, 60], ['altMaxPerItem', 0, 50e6], ['altKeepZeny', 0, 50e6]]) clamp(next.multi, k, lo, hi);
       if (p && p.bag) for (const [k, lo, hi] of [['listMin', 0, 50e6], ['npcMax', 0, 50e6]]) clamp(next.bag, k, lo, hi);
       db.settings = next;
       save('settings', db.settings);
@@ -1093,13 +1335,19 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/bag' && req.method === 'POST') return send(res, 200, { ok: true, verdicts: bagVerdicts(await readBody(req)) });
     if (url.pathname === '/api/auto/plan' && req.method === 'POST') return send(res, 200, autoPlan(await readBody(req)));
     if (url.pathname === '/api/auto/report' && req.method === 'POST') return send(res, 200, autoReport(await readBody(req)));
+    if (url.pathname === '/api/whoami' && req.method === 'POST') return send(res, 200, whoami(await readBody(req)));
+    if (url.pathname === '/api/poll' && req.method === 'POST') return send(res, 200, poll(await readBody(req)));
     if (url.pathname === '/api/auto/preview' && req.method === 'GET') {
       const over = {};
       for (const k of ['sellStart', 'sellDrop', 'maxStep']) { const v = Number(url.searchParams.get(k)); if (url.searchParams.has(k) && isFinite(v)) over[k] = v; }
       if (url.searchParams.has('raise')) over.raise = url.searchParams.get('raise') !== '0';
       return send(res, 200, { rows: sellPreview(over), cuts: db.cuts });
     }
-    if (url.pathname === '/api/auto' && req.method === 'GET') return send(res, 200, { cfg: autoCfg(), today: autoWritesToday(), log: db.autolog.slice(0, 60), flags: db.flags, relist: Object.values(db.relist).filter((e) => (e.tries || 0) < 12), flaggedBag: db.flaggedBag || null });
+    if (url.pathname === '/api/auto' && req.method === 'GET') return send(res, 200, { cfg: autoCfg(), today: autoWritesToday(), log: db.autolog.slice(0, 60), flags: db.flags, relist: Object.values(db.relist).filter((e) => (e.tries || 0) < 12), flaggedBag: db.flaggedBag || null,
+      multi: { ...multiCfg(), alt: { nome: db.alt.nome, zeny: db.alt.zeny, seenAt: db.alt.seenAt, online: altOnline(), budget: listBudget('alt'),
+        listings: Object.values(db.alt.listings).filter((l) => l.status === 'ATIVA').length }, budget: listBudget('main'),
+        transfers: Object.values(db.trades).filter((t) => t.transfer && t.transfer.state === 'pedido').map((t) => ({ id: t.id, nome: t.nome, refino: t.refino || 0, opcoes: (t.opcoes || []).map((o) => o.texto || o), at: t.transfer.at })) },
+      alerts: db.alerts.list.slice(0, 30) });
     if (url.pathname === '/api/flags' && req.method === 'POST') {
       const p = await readBody(req);
       if (typeof p.key !== 'string' || p.key.length > 300) return send(res, 400, { error: 'key' });

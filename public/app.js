@@ -1824,6 +1824,17 @@
         </div>
       </div>
 
+      ${(() => { const m = r.multi; if (!m) return '';
+        const a = m.alt || {}, bud = (b) => b ? `${b.used}/${b.limit} anúncios novos em 24 h${b.left <= 0 ? ' · <b class="warn-t">no limite</b>' : ''}` : '–';
+        const st = !m.altId ? 'Abra o jogo da conta 2 (outro perfil do Chrome) e clique no RCI Sync lá: ela aparece aqui sozinha.'
+          : `<b>${esc(a.nome || 'personagem ' + m.altId)}</b> · ${a.online ? '🟢 online' : '⚪ sem contato há ' + (a.seenAt ? dur(Date.now() - a.seenAt) : 'sempre')} · zeny ${a.zeny != null ? zs(a.zeny) : '?'} · ${a.listings || 0} anúncios · ${bud(a.budget)}`;
+        return card('👥 Conta 2', 'Mais vagas de anúncio: a principal fica com as peças caras, a conta 2 com as médias', `
+          ${sw('p-multi', m.on, 'Usar a conta 2', `principal compra revenda ≥ ${zs(m.mainMin)}; conta 2 compra ${zs(m.altMin)} a ${zs(m.altMax)} com o zeny dela (até ${m.altMaxBuysDay}/dia, ${zs(m.altMaxPerItem)} por item)`)}
+          <div class="small" style="margin:6px 0">Principal: ${bud(m.budget)}</div>
+          <div class="small">${st}</div>
+          ${(m.transfers || []).length ? `<div class="note" style="margin-top:8px">📦 <b>Troque para a conta 2 no jogo</b> (a principal chegou ao limite de anúncios): ${m.transfers.map((t) => `${esc(t.nome)}${t.refino ? ' +' + t.refino : ''} <span class="muted">(${t.opcoes.map(esc).join(', ')})</span>`).join(' · ')}<br><span class="muted small">Quando chegar na mochila da conta 2, ela reconhece pelo item e runas e anuncia sozinha.</span></div>` : ''}
+          ${(r.alerts || []).length ? `<details style="margin-top:8px"><summary class="small">Alertas recentes (${r.alerts.length})</summary><div class="small">${r.alerts.slice(0, 15).map((x) => `<div>${new Date(x.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} ${esc(x.text)}</div>`).join('')}</div></details>` : ''}`, { cls: 'tight' }); })()}
+
       <div class="grid g2" style="margin-top:16px">
         ${card('🏷️ Vender', 'Como o piloto precifica seus anúncios de equipamento', `
           ${sw('p-fast', c.fast !== false, 'Reprecificar meus anúncios', 'inclui os que você anunciar no jogo; use 🔒 na prévia para um anúncio ficar como está')}
@@ -1844,13 +1855,13 @@
             ${num('p-per', 'Máximo por item', lab.maxPerItem)}
             ${num('p-spend', 'Gasto máximo por dia', c.maxSpendDay)}
             ${sel('p-buys', 'Compras por dia', c.maxBuysDay, [0, 3, 6, 10, 15, 20, 30])}
-            ${sel('p-pos', 'Posições abertas ao mesmo tempo', lab.maxPositions, [5, 10, 15, 20, 30, 40, 50])}
+            ${sel('p-pos', 'Posições abertas ao mesmo tempo', lab.maxPositions, [5, 10, 15, 20, 30, 40, 50, 80, 120, 150])}
           </div>`)}
       </div>
       ${card('⏱️ Ritmo e limites', '', `<div class="nks row">
         ${sel('p-every', 'Ciclo a cada', c.everyMin, [20, 30, 45, 60, 90, 120], (x) => x + ' min')}
         ${sel('p-rep', 'Ajustes de preço por ciclo', c.maxReprice, [2, 4, 6, 8, 12, 20])}
-        ${sel('p-day', 'Ações por dia (máx.)', c.maxDay, [30, 60, 100, 150, 200])}
+        ${sel('p-day', 'Ações por dia (máx.)', c.maxDay, [30, 60, 100, 150, 200, 300])}
         ${sel('p-free', 'Vagas livres de anúncio', c.keepFree, [0, 2, 4, 6])}
       </div>`, { cls: 'tight' })}
       ${card('Próximos ajustes de preço', 'Prévia com a estratégia acima, usando a última leitura de cada item; muda enquanto você mexe', '<div id="p-prev"></div>', { id: 'p-prev-card' })}
@@ -1858,12 +1869,12 @@
       <p class="muted small">Nunca mexe em: itens travados no inventário, Moedas de MVP, consumíveis seus, nem no que estiver com 🔒. Itens que você anunciar no jogo entram no piloto sozinhos no próximo sync.</p>`;
 
     // saving: one debounced write per burst of changes; the preview follows the sliders live
-    const pending = { auto: {}, lab: {}, bag: {} };
+    const pending = { auto: {}, lab: {}, bag: {}, multi: {} };
     const save = (grp, obj) => {
       Object.assign(pending[grp], obj); clearTimeout(pilotSave);
       pilotSave = setTimeout(async () => {
         const body = Object.fromEntries(Object.entries(pending).filter(([, o]) => Object.keys(o).length));
-        pending.auto = {}; pending.lab = {}; pending.bag = {};
+        pending.auto = {}; pending.lab = {}; pending.bag = {}; pending.multi = {};
         try { const r2 = await api('/api/settings', body); S.settings = r2.settings; toast('Piloto: salvo ✓ (vale no próximo ciclo)'); } catch (e) { toast('Não salvou: ' + e.message); }
       }, 450);
     };
@@ -1883,6 +1894,7 @@
     $('#p-raise').onchange = () => { prev(); save('auto', { raise: $('#p-raise').checked }); };
     $('#p-fast').onchange = () => save('auto', { fast: $('#p-fast').checked });
     $('#p-buy').onchange = () => save('auto', { autoBuy: $('#p-buy').checked });
+    if ($('#p-multi')) $('#p-multi').onchange = () => save('multi', { on: $('#p-multi').checked });
     $('#k-roi').oninput = () => { $('#k-roi-v').textContent = pc(+$('#k-roi').value); };
     $('#k-roi').onchange = () => save('auto', { buyMinRoi: +$('#k-roi').value });
     $('#p-min').onchange = () => { const x = Math.max(0, +$('#p-min').value || 0); save('bag', { listMin: x }); save('auto', { minNet: x }); prev(); };

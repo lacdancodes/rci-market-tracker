@@ -123,6 +123,11 @@
         api('/api/island', payload).then((r) => { e.source && e.source.postMessage({ rci: 'cfg', nonce, plan: r.plan }, GAME_ORIGIN); log('Ajustes mudados na ilha do jogo.'); emit('lab'); })
           .catch((err) => log('Erro ao salvar ajustes: ' + err.message));
       }
+      // small request/answer calls from the game tab (which account it is; alerts + history every few minutes)
+      else if (kind === 'rpc' && ['/api/whoami', '/api/poll'].includes(payload.path)) {
+        const back = (data, error) => e.source && e.source.postMessage({ rci: 'rpc', nonce, reqId: payload.reqId, data, error }, GAME_ORIGIN);
+        api(payload.path, payload.body || {}).then((d) => back(d, null)).catch((err) => back(null, err.message));
+      }
       else if (kind === 'bag-flag') api('/api/flags', payload).catch((err) => log('Erro ao marcar item: ' + err.message));
       else if (kind === 'npc-prices') api('/api/npc', payload).then((r) => r.learned && log(`Preços de NPC aprendidos: ${r.learned} itens (total ${r.total}).`)).catch(() => {});
       else if (kind === 'error') { title('Sync falhou'); log('✖ ' + payload.message); }
