@@ -226,7 +226,13 @@ export function createRunes({ DATA, load, save, getItems, getListings, getDetail
     return { sales: e.sales.filter(ok).map((c) => c.unit).sort((a, b) => a - b), asks: e.asks.filter(ok).map((c) => c.unit).sort((a, b) => a - b) };
   }
   buildSubs();
-  const baseOf = (slot, itemId) => { const m = models[slot]; return m ? Math.exp(m.mean + (m.itemEff[itemId] ?? 0)) : null; };
+  /* Market price of the plain item: min(cheapest ask, 7-day average sale), once it has 3+ sales in 7 days.
+     The rune model fits each item's base from its runed listings only, shrunk toward the slot average, so an expensive
+     item with few runed copies came out far too cheap (2026-12-05: Bola de Ferro Ensanguentada sells at ~15-19M plain;
+     the model put it at ~11M and adding Velocidade de ataque +2% dropped the estimate to 3.3M via a cheap Luva). */
+  const plainRef = (itemId) => { const m = meta(itemId); return m && (m.vendas7Dias || 0) >= 3 && m.menorUnitarioMinor > 0 && m.media7DiasMinor > 0 ? Math.min(m.menorUnitarioMinor, m.media7DiasMinor) : null; };
+  // model base, raised to the plain market price when the market says the item is worth more (same units as the model, before the level factor)
+  const baseOf = (slot, itemId) => { const m = models[slot]; if (!m) return null; const b = Math.exp(m.mean + (m.itemEff[itemId] ?? 0)), p = plainRef(itemId); return p && p / (level.factor || 1) > b ? p / (level.factor || 1) : b; };
   queueMicrotask(() => { try { calibrateLevel(); } catch (e) { console.error('calibração:', e.message); } });
 
   /* Cheapest listings of ANY item in the same slot that a buyer could take instead of mine:
@@ -276,6 +282,16 @@ export function createRunes({ DATA, load, save, getItems, getListings, getDetail
     const f = fairValue(models, { ...x, slot });
     if (!f) return f;
     if (level.factor !== 1) { f.value *= level.factor; f.low *= level.factor; f.high *= level.factor; f.levelFactor = level.factor; }
+    // anchor the item's base to its plain market price (see plainRef). The slot model's rune premiums are multipliers
+    // learned mostly on cheap items (Velocidade de ataque +2% = x3.7 on a ~1.3M accessory); on a 15M item that would read
+    // 55M. So when the market base is higher, the runes add the zeny they add on the model base, on top of the plain price.
+    const plain = plainRef(x.itemId), effBase = f.base * (level.factor || 1);
+    if (plain && plain > effBase) {
+      const prem = f.value - effBase, v = plain + prem;
+      f.low = Math.max(plain * 0.85, plain + (f.low - effBase)); f.high = plain + Math.max(prem, f.high - effBase); f.value = v;
+      f.anchored = { plain: Math.round(plain), modelBase: Math.round(effBase), premium: Math.round(prem) };
+    }
+    const upOnly = !(f.parts || []).some((q) => q.pct < 0);   // no rune/refine part that lowers the price
     const cap = askCap.get(Number(x.itemId));
     if (cap && f.value > cap) { const r = cap / f.value; f.modelValue = f.modelValue || f.value; f.value = cap; f.low *= r; f.high *= r; f.capped = true; }
     f.weakSlot = (models[slot]?.n || 0) < 300;
@@ -292,6 +308,8 @@ export function createRunes({ DATA, load, save, getItems, getListings, getDetail
         f.modelValue = f.modelValue || f.value; f.value = Math.max(other.adj, floor); f.low = Math.min(f.low, f.value); f.bySubstitute = other; f.subFloored = other.adj < floor;
       }
     }
+    // a copy with only price-raising runes is never worth less than the plain item sells for
+    if (plain && upOnly && f.value < plain) { const r = plain / f.value; f.value = plain; f.low = Math.max(f.low, plain * 0.85); f.high *= r; f.plainFloor = true; }
     if (f.weakSlot && f.confidence === 'alta') f.confidence = 'média';
     // Comparable evidence wins over the model when it says the item is worth MORE (lowering is the substitutes' job).
     // Value = 40th percentile of comparable sales, never above the cheapest comparable ask (a buyer takes that first).
