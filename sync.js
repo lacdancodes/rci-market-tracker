@@ -4,7 +4,7 @@
 (async () => {
   const ORIGIN = '__RCI_ORIGIN__';
   const API = 'https://api.roclassicidle.com.br/';
-  const VERSION = 36;
+  const VERSION = 37;
   const S = (window.__rci = window.__rci || { tpl: {}, auth: null });
   // A click on the bookmark always takes over: the dashboard has just switched to a new session id, so an older run's data
   // would be thrown away. The older run stops at its next background request (generation check in the request gate).
@@ -713,17 +713,21 @@
     S.role = null; S.charId = null; S.charNome = '';
     for (let tries = 0; !S.role; tries++) {
       check();
+      let why = '';
       try {
         if (NET.paused || !S.auth) await refreshSession().catch(() => false);
+        why = 'lendo o personagem';
         const eu = await getApi('/rmt/eu', 'cmd');
         const pc = (eu.personagens || []).find((x) => x.noJogo) || {};
         S.charId = pc.id || null; S.charNome = pc.nome || '';
         let ids = null;
         try { ids = ((await getApi('/rmt/minhas/listagens?status=ATIVA', 'cmd')).itens || []).map((a) => a.id); } catch (e) {}
+        if (!S.charId) why = 'nenhum personagem no jogo agora';
+        why = S.charId ? 'o painel (aba RCI) não respondeu em 30 s' : why;
         const who = S.charId ? await rpc('/api/whoami', { acct: S.charId, nome: S.charNome, zeny: pc.zeny, ids }) : null;
         if (who && who.role) S.role = who.role;
-      } catch (e) {}
-      if (!S.role) { status(`Não consegui identificar a conta (sessão do mercado ou painel). Tento de novo em 20 s… (${tries + 1})`); await sleep(20000); }
+      } catch (e) { if (/cancelado/.test(String(e && e.message))) throw e; why += ': ' + (e && e.message); }
+      if (!S.role) { status(`Não consegui identificar a conta (${why}). Tento de novo em 20 s… (${tries + 1})`); await sleep(20000); }
     }
     if (S.role === 'alt') status(`Conta 2 (${S.charNome || 'personagem'}): só o piloto e os alertas rodam aqui; a leitura do mercado fica com a conta principal.`);
     if (S.role === 'off') status('Este personagem não é a conta principal e a conta 2 está desligada (Piloto › Conta 2): só os alertas rodam aqui.');
