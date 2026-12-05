@@ -66,19 +66,24 @@
   // the nonce survives a reload of this tab, so the watch mode keeps delivering
   const qs = new URLSearchParams(location.search);
   const boot = qs.get('boot');   // opened by the loader bookmark: send it the current sync code first
+  // frame mode: an invisible copy inside the game tab itself (relay.html?frame=1); it talks to its parent, not an opener
+  const FRAME = qs.get('frame') === '1' && window.parent !== window;
+  const GAME = () => (FRAME ? window.parent : window.opener);
   const nonce = qs.get('sync') || boot || (window.opener ? sessionStorage.rciNonce : null);
   const resumed = !qs.get('sync') && !boot;
-  if (nonce) sessionStorage.rciNonce = nonce;
+  if (nonce && !FRAME) sessionStorage.rciNonce = nonce;
   let started = false;
 
   /* getState(): the UI's current /api/state (or null); used for the plan sent with 'ready' and the watch flag */
   async function start(getState) {
     if (!nonce || started) return;
     started = true;
-    showBar();
-    // drop ?sync / ?boot from the address bar (keeps the folder and the view hash)
-    history.replaceState(null, '', location.pathname + location.hash);
-    if (!window.opener) { title('Sem ligação com o jogo'); log('Esta aba não foi aberta pelo botão RCI Sync. Use o botão na aba do jogo.'); return; }
+    if (!FRAME) {
+      showBar();
+      // drop ?sync / ?boot from the address bar (keeps the folder and the view hash)
+      history.replaceState(null, '', location.pathname + location.hash);
+    }
+    if (!GAME()) { title('Sem ligação com o jogo'); log('Esta aba não foi aberta pelo botão RCI Sync. Use o botão na aba do jogo.'); return; }
     let queue = Promise.resolve(), summary = {};
     const post = (body) => (queue = queue.then(() => api('/api/ingest', body)).catch((e) => log('Erro ao salvar: ' + e.message)));
     addEventListener('message', (e) => {
@@ -139,7 +144,7 @@
     });
     if (resumed) { title('Vigia: aguardando o próximo ciclo'); log('Painel recarregado: continuo recebendo a vigia do jogo (se ela ainda estiver ligada lá).'); return; }
     title('Sincronizando…');
-    const st = (getState && getState()) || (await api('/api/state'));
+    const st = (getState && getState()) || (FRAME ? await api('/api/plan') : await api('/api/state'));
     if (boot) {
       const code = await (await fetch('/sync.js', { cache: 'no-store' })).text();
       window.opener.postMessage({ rci: 'code', nonce, code }, GAME_ORIGIN);
@@ -148,9 +153,9 @@
     // repeat "ready" briefly until the game answers (the code may still be starting)
     let heard = false;
     addEventListener('message', (e) => { if (e.origin === GAME_ORIGIN && e.data && e.data.nonce === nonce && e.data.rci === 'data') heard = true; });
-    for (const ms of [0, 700, 1500, 3000, 6000]) setTimeout(() => { if (!heard && window.opener && !window.opener.closed) window.opener.postMessage({ rci: 'ready', nonce, plan: st.plan }, GAME_ORIGIN); }, ms);
+    for (const ms of [0, 700, 1500, 3000, 6000]) setTimeout(() => { const g = GAME(); if (!heard && g && !g.closed) g.postMessage({ rci: 'ready', nonce, plan: st.plan }, GAME_ORIGIN); }, ms);
     log('Painel pronto, recebendo dados do jogo…');
-    if (st.plan.watchMin > 0) {
+    if (st.plan.watchMin > 0 && !FRAME) {
       // give the watch mode the last study as its starting picture of every runed listing
       try { const study = await api('/api/study/latest'); if (study.at) window.opener.postMessage({ rci: 'seed', nonce, study }, GAME_ORIGIN); } catch (e) {}
     }

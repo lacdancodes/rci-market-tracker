@@ -4,7 +4,7 @@
 (async () => {
   const ORIGIN = '__RCI_ORIGIN__';
   const API = 'https://api.roclassicidle.com.br/';
-  const VERSION = 37;
+  const VERSION = 38;
   const S = (window.__rci = window.__rci || { tpl: {}, auth: null });
   // A click on the bookmark always takes over: the dashboard has just switched to a new session id, so an older run's data
   // would be thrown away. The older run stops at its next background request (generation check in the request gate).
@@ -227,7 +227,13 @@
   const check = () => { if (cancelled) throw new Error('cancelado'); };
 
   /* ---------- talk to the dashboard window ---------- */
-  const send = (kind, payload) => pop && !pop.closed && pop.postMessage({ rci: 'data', nonce, kind, payload }, ORIGIN);
+  /* Where the data goes: an invisible copy of the dashboard's relay INSIDE this tab once it answers (it can't be closed
+     or frozen by the browser on its own), else the dashboard window. (2026-12-05: conta 2's dashboard tab was closed or
+     frozen in the background and every request timed out.) Commands from the dashboard still come and go through it. */
+  S.frameWin = null;
+  const target = () => (S.frameWin && !S.frameWin.closed ? S.frameWin : pop);
+  const linkGone = () => { const t = target(); return !t || t.closed; };
+  const send = (kind, payload) => { const t = target(); return t && !t.closed && t.postMessage({ rci: 'data', nonce, kind, payload }, ORIGIN); };
   // request/answer through the dashboard window (whoami, poll); null when it does not answer in 30 s
   let rpcSeq = 0;
   const rpc = (path, body) => new Promise((resolve) => {
@@ -407,6 +413,19 @@
         clearTimeout(t); window.removeEventListener('message', on); resolve(e.data.plan || {});
       });
     });
+    // the invisible relay inside this tab (see send()); if the browser blocks it, everything keeps using the window
+    try {
+      const old = document.getElementById('rci-relay-frame'); if (old) old.remove();
+      const f = document.createElement('iframe');
+      f.id = 'rci-relay-frame'; f.style.cssText = 'position:fixed;width:1px;height:1px;left:-10px;top:-10px;border:0;opacity:0;pointer-events:none';
+      f.src = ORIGIN + '/relay.html?sync=' + nonce + '&frame=1';
+      window.addEventListener('message', function onFrame(e) {
+        if (e.origin !== ORIGIN || !e.data || e.data.rci !== 'ready' || e.data.nonce !== nonce || e.source !== f.contentWindow) return;
+        window.removeEventListener('message', onFrame);
+        if (S.gen === myGen) { S.frameWin = f.contentWindow; say('Ligação interna com o tracker ativa ✓ (a aba do painel pode ficar em segundo plano)', 'info'); }
+      });
+      document.body.appendChild(f);
+    } catch (e) {}
     const delay = Math.max(150, plan.delayMs || 350);
     S.planNow = plan; S.netBudget = Number(plan.netBudget) || 150; S.fillCfg && S.fillCfg();
     S.sendCfg = (patch) => send('island-cfg', patch);
@@ -1059,7 +1078,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
 
       restoreTiles();
       (async () => {
-        while (alive && S.gen === myGen && !cancelled && !pop.closed) {
+        while (alive && S.gen === myGen && !cancelled && !linkGone()) {
           try {
             npcWindow();
             const sr = mochila();
@@ -1148,7 +1167,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
       S.scanNow = null;
       (async () => {
         await sleep(rnd(30000, 90000));               // let the sync's own first reads go first
-        while (alive && S.gen === myGen && !pop.closed && !cancelled) {
+        while (alive && S.gen === myGen && !linkGone() && !cancelled) {
           const t0 = Date.now(); let fresh = 0;
           S.work.add('scan');
           try {
@@ -1193,7 +1212,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
           const mins = cadence() * (fresh < 5 ? 1.5 : 1) * rnd(0.75, 1.3);
           const next = t0 + mins * 60000;
           S.work.delete('scan'); S.sched.scan = { from: Date.now(), to: next };
-          while (alive && S.gen === myGen && !pop.closed && !cancelled && Date.now() < next && !S.scanNow) await sleep(Math.min(5000, Math.max(50, next - Date.now())));
+          while (alive && S.gen === myGen && !linkGone() && !cancelled && Date.now() < next && !S.scanNow) await sleep(Math.min(5000, Math.max(50, next - Date.now())));
           S.scanNow = null;
         }
       })();
@@ -1280,7 +1299,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
       S.autoNow = null;
       (async () => {
         await sleep(rnd(120000, 240000));             // after the sync's own first reads
-        while (alive && S.gen === myGen && !pop.closed && !cancelled) {
+        while (alive && S.gen === myGen && !linkGone() && !cancelled) {
           const t0 = Date.now(); let summary = null;
           try {
             await wakeAlt();
@@ -1369,7 +1388,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
           const next = soon ? Date.now() + S.autoSoon * 60000 * rnd(0.9, 1.3) : t0 + (cfg.everyMin || 75) * 60000 * rnd(0.8, 1.25);
           S.autoSoon = 0; nudged = false; bagDeadline = 0;
           S.sched.auto = { from: Date.now(), to: next };
-          while (alive && S.gen === myGen && !pop.closed && !cancelled && Date.now() < next && !S.autoNow) await sleep(Math.min(5000, Math.max(50, next - Date.now())));
+          while (alive && S.gen === myGen && !linkGone() && !cancelled && Date.now() < next && !S.autoNow) await sleep(Math.min(5000, Math.max(50, next - Date.now())));
           S.autoNow = null;
         }
       })();
@@ -1401,7 +1420,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
         o.frequency.value = 880; g.gain.value = 0.06; o.connect(g); g.connect(c.destination); o.start(); o.frequency.setValueAtTime(1320, c.currentTime + 0.12); o.stop(c.currentTime + 0.25); setTimeout(() => c.close(), 600); } catch (e) {} };
       (async () => {
         await sleep(rnd(20000, 40000));
-        while (alive && S.gen === myGen && !pop.closed && !cancelled) {
+        while (alive && S.gen === myGen && !linkGone() && !cancelled) {
           try {
             await wakeAlt();
             if (!NET.paused && S.auth) {
@@ -1420,7 +1439,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
             }
           } catch (e) { if (/cancelado/.test(String(e && e.message))) break; }
           const next = Date.now() + rnd(150000, 230000);
-          while (alive && S.gen === myGen && !pop.closed && !cancelled && Date.now() < next) await sleep(5000);
+          while (alive && S.gen === myGen && !linkGone() && !cancelled && Date.now() < next) await sleep(5000);
         }
       })();
     })();
@@ -1429,7 +1448,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
     if (S.role !== 'main') {
       S.work.delete('sync'); S.ui.setState('ok');
       status(S.role === 'alt' ? 'Conta 2 pronta ✔ piloto + alertas ligados (deixe esta aba e a do painel abertas)' : 'Só alertas.');
-      while (!cancelled && pop && !pop.closed && S.gen === myGen) await sleep(5000);
+      while (!cancelled && !linkGone() && S.gen === myGen) await sleep(5000);
       return;
     }
 
@@ -1582,13 +1601,13 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
     let prev = snap(items), lastAt = Date.now(), cycles = 0, found = 0, matched = 0;
     status(`Vigia ligada: relê o mercado a cada ~${plan.watchMin} min (mais devagar de madrugada) para registrar cada venda. Deixe esta aba e a do painel abertas; "Fechar" para parar.`);
     let lastFull = Date.now();
-    while (!cancelled && pop && !pop.closed && S.gen === myGen) {
+    while (!cancelled && !linkGone() && S.gen === myGen) {
       // jittered period; twice as long in the quiet hours (05–12 UTC = 02–09 in Brazil)
       const hU = new Date().getUTCHours(), period = plan.watchMin * 60000 * (hU >= 5 && hU < 12 ? 2 : 1) * rnd(0.8, 1.2);
       S.nextAt = Date.now() + period; S.ui.next(period);
       // wait by the clock, not by counting naps: even if the browser delays a nap, the cycle runs as soon as it is due
-      while (Date.now() < S.nextAt && !cancelled && !pop.closed && S.gen === myGen) await sleep(Math.min(5000, Math.max(50, S.nextAt - Date.now())));
-      if (cancelled || pop.closed || S.gen !== myGen) break;
+      while (Date.now() < S.nextAt && !cancelled && !linkGone() && S.gen === myGen) await sleep(Math.min(5000, Math.max(50, S.nextAt - Date.now())));
+      if (cancelled || linkGone() || S.gen !== myGen) break;
       S.work.add('watch');
       const cur = new Map();
       // most cycles read only the busiest items ("Mais negociados", until sales thin out); a full pass twice a day
