@@ -4,7 +4,7 @@
 (async () => {
   const ORIGIN = '__RCI_ORIGIN__';
   const API = 'https://api.roclassicidle.com.br/';
-  const VERSION = 34;
+  const VERSION = 35;
   const S = (window.__rci = window.__rci || { tpl: {}, auth: null });
   // A click on the bookmark always takes over: the dashboard has just switched to a new session id, so an older run's data
   // would be thrown away. The older run stops at its next background request (generation check in the request gate).
@@ -725,7 +725,7 @@
        NPC's own sell window. Runs while this sync runs; it only reads, it never sells anything. */
     (function startBagAdvisor() {
       if (S.bagStop) S.bagStop();
-      if (S.role !== 'main') return;     // conta 2: its own gear is never advised on or sold
+      if (S.role === 'off') return;      // conta 2 gets the advisor too (NPC or not); it never lists its own gear
       let alive = true;
       S.bagStop = () => { alive = false; };
       const doc = gw.document;
@@ -889,13 +889,13 @@
           resolve(true);
         }
         addEventListener('message', on);
-        send('bag', { reqId, items, base: b });
+        send('bag', { reqId, acct: S.charId, items, base: b });
       });
 
       const CSS = `.rci-tag{position:absolute;left:1px;bottom:1px;z-index:3;font:700 9px/12px system-ui,sans-serif;padding:0 3px;border-radius:4px;color:#111;pointer-events:none;letter-spacing:.2px;box-shadow:0 0 0 1px #0006}
 .mo-item{position:relative}
 .rci-tag.npc{background:#5fd47e}.rci-tag.talvez{background:#f1d36b}.rci-tag.mercado{background:#f0a73a}.rci-tag.travado{background:#9aa0a6}.rci-tag.carta{background:#c79cff}
-.rci-tag.flag{pointer-events:auto;cursor:pointer}.rci-tag.f-manter{background:#7fb3ff}.rci-tag.f-vender{background:#ff7a59;color:#fff}.rci-tag.f-npc{background:#5fd47e;outline:1px dashed #111}.rci-tag.f-conta2{background:#b48cff;color:#111}
+.rci-tag.flag{pointer-events:auto;cursor:pointer}.rci-tag.f-manter{background:#7fb3ff}.rci-tag.f-vender{background:#ff7a59;color:#fff}.rci-tag.f-npc{background:#5fd47e;outline:1px dashed #111}.rci-tag.f-conta2{background:#b48cff;color:#111}.rci-tag.f-piloto{background:#4fc3f7;color:#111;cursor:default}
 .rci-dim .mo-item:not(.rci-is-npc){opacity:.28}
 .rci-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0 6px;padding:5px 8px;border-radius:8px;background:#14161bee;color:#eee;font:12px/1.35 system-ui,sans-serif}
 .rci-bar b{color:#e7c46a}.rci-bar .k{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:3px;vertical-align:-1px}
@@ -903,8 +903,9 @@
 .rci-bar button.on{background:#2f6b40;border-color:#5fd47e;color:#fff}
 .ns-item{position:relative}.rci-ns{position:absolute;right:62px;top:2px;font:700 9px/12px system-ui;padding:0 3px;border-radius:4px;color:#111;pointer-events:none}`;
       // keep/sell flags set by clicking a badge (the autopilot obeys them): auto -> manter -> vender -> npc -> auto
-      const FLAGS = [null, 'manter', 'vender', 'npc', 'conta2'];
-      const FLAG_TXT = { manter: '🔒 manter', vender: 'vender!', npc: 'NPC ✓', conta2: '📦 conta 2' };
+      // conta 2 never lists its own things: there a tag only says keep it or sell it to the NPC
+      const FLAGS = S.role === 'alt' ? [null, 'manter', 'npc'] : [null, 'manter', 'vender', 'npc', 'conta2'];
+      const FLAG_TXT = { manter: '🔒 manter', vender: 'vender!', npc: 'NPC ✓', conta2: '📦 conta 2', piloto: '🤖 piloto' };
       const label = (v) => v.flag ? FLAG_TXT[v.flag] : v.v === 'npc' ? 'NPC' : v.v === 'travado' ? 'trav.' : v.v === 'carta' ? 'carta' : v.v === 'uso' ? '' : fmt(v.net);
       const why = (v) => {
         const a = [];
@@ -937,13 +938,13 @@
           t.classList.toggle('rci-is-npc', !!(v && v.v === 'npc'));
           if (off || !v || !label(v)) { if (tag) tag.remove(); continue; }
           if (!tag) { tag = document.createElement('span'); t.appendChild(tag); }
-          const canFlag = v.v !== 'travado';
+          const canFlag = v.v !== 'travado' && v.flag !== 'piloto';   // the autopilot's pieces: not yours to tag
           const cls = 'rci-tag ' + v.v + (canFlag ? ' flag' : '') + (v.flag ? ' f-' + v.flag : ''), txt = label(v);
           if (tag.className !== cls) tag.className = cls;
           if (tag.textContent !== txt) tag.textContent = txt;
           const tip = why(v) + (canFlag ? `
 
-Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${FLAGS[(FLAGS.indexOf(v.flag || null) + 1) % FLAGS.length] || 'automático'}. O piloto automático obedece: manter = nunca vende; vender = anuncia mesmo abaixo de 150k; NPC = não anuncia; conta 2 = vai para a outra conta (troque no jogo, ela anuncia lá).` : '');
+Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${FLAGS[(FLAGS.indexOf(v.flag || null) + 1) % FLAGS.length] || 'automático'}. ${S.role === 'alt' ? 'manter = nunca vai para o NPC; NPC = pode vender no NPC. A conta 2 nunca anuncia itens seus.' : 'O piloto automático obedece: manter = nunca vende; vender = anuncia mesmo abaixo de 150k; NPC = não anuncia; conta 2 = vai para a outra conta (troque no jogo, ela anuncia lá).'}` : v.flag === 'piloto' ? ' · Peça do piloto automático: ele anuncia sozinho. Nunca vai para o NPC.' : '');
           if (t.title !== tip) { t.title = tip; tag.title = tip; }
           if (canFlag && !tag.dataset.wired) {
             tag.dataset.wired = '1';
@@ -987,7 +988,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
 .ns-item.rci-keep{opacity:.5}.ns-item.rci-sell{box-shadow:inset 3px 0 0 #5fd47e}
 .rci-nsbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0;padding:5px 8px;border-radius:8px;background:#14161bee;color:#eee;font:12px/1.35 system-ui,sans-serif}
 .rci-nsbar b{color:#e7c46a}.rci-nsbar button{background:#2f6b40;color:#fff;border:1px solid #5fd47e;border-radius:6px;padding:1px 8px;cursor:pointer;font:12px system-ui}`;
-      const sellable = (v) => v && v.flag !== 'manter' && v.flag !== 'vender' && v.v !== 'travado' && v.v !== 'carta' && (v.flag === 'npc' || v.v === 'npc');
+      const sellable = (v) => v && v.flag !== 'manter' && v.flag !== 'vender' && v.flag !== 'piloto' && v.flag !== 'conta2' && v.v !== 'travado' && v.v !== 'carta' && (v.flag === 'npc' || v.v === 'npc');
       function npcWindow() {
         const roots = [doc, ...[...doc.querySelectorAll('[id]')].filter((e) => e.shadowRoot).map((e) => e.shadowRoot)];
         const root = roots.find((r) => r.querySelector('.ns-item'));

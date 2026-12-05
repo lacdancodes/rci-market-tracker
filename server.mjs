@@ -1416,12 +1416,20 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/bag' && req.method === 'POST') {
       const body = await readBody(req), verdicts = bagVerdicts(body);
-      // the last bag the Mochila overlay saw (main): lets us check which pieces were bought by us
-      try { fs.writeFileSync(path.join(DATA, 'lastbag.json'), JSON.stringify({ at: Date.now(), items: (body.items || []).map((x, i) => ({ ...x, v: verdicts[i] && verdicts[i].v, net: verdicts[i] && verdicts[i].net, flag: verdicts[i] && verdicts[i].flag })) })); } catch {}
+      const bagAcct = roleOf(body.acct, null) === 'alt' ? 'alt' : 'main';
+      // the last bag each account's Mochila overlay saw: lets us check which pieces were bought by us
+      try { fs.writeFileSync(path.join(DATA, bagAcct === 'alt' ? 'lastbag-alt.json' : 'lastbag.json'), JSON.stringify({ at: Date.now(), items: (body.items || []).map((x, i) => ({ ...x, v: verdicts[i] && verdicts[i].v, net: verdicts[i] && verdicts[i].net, flag: verdicts[i] && verdicts[i].flag })) })); } catch {}
       // pieces waiting to be traded to conta 2 wear the "conta 2" badge in the Mochila
-      const waiting = new Map();
-      for (const t of Object.values(db.trades)) if (t.transfer && t.transfer.state === 'pedido' && acctOfT(t) === 'main') { const k = numKeyOf(t.itemId, t.refino, t.opcoes); waiting.set(k, (waiting.get(k) || 0) + 1); }
-      (body.items || []).forEach((x, i) => { const k = numKeyOf(x.itemId, x.refino, x.opcoes); if (waiting.get(k) && verdicts[i]) { verdicts[i].flag = 'conta2'; waiting.set(k, waiting.get(k) - 1); } });
+      // the autopilot's own pieces in this bag wear a badge the player can't change and the NPC window never sells:
+      // main -> "conta 2" (to trade over) or "piloto" (waiting to be listed); conta 2 -> "piloto" (bought there or arrived)
+      const mark = new Map();   // numKey -> [flag, ...]
+      const add = (t, f) => { const k = numKeyOf(t.itemId, t.refino, t.opcoes); if (!mark.has(k)) mark.set(k, []); mark.get(k).push(f); };
+      for (const t of Object.values(db.trades)) {
+        const asked = t.transfer && t.transfer.state === 'pedido' && acctOfT(t) === 'main';
+        if (bagAcct === 'main') { if (asked) add(t, 'conta2'); else if (acctOfT(t) === 'main' && t.status === 'comprado') add(t, 'piloto'); }
+        else if (asked || (acctOfT(t) === 'alt' && t.status === 'comprado')) add(t, 'piloto');
+      }
+      (body.items || []).forEach((x, i) => { const m = mark.get(numKeyOf(x.itemId, x.refino, x.opcoes)); if (m && m.length && verdicts[i]) verdicts[i].flag = m.shift(); });
       return send(res, 200, { ok: true, verdicts });
     }
     if (url.pathname === '/api/auto/plan' && req.method === 'POST') return send(res, 200, autoPlan(await readBody(req)));
