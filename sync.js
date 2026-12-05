@@ -4,7 +4,7 @@
 (async () => {
   const ORIGIN = '__RCI_ORIGIN__';
   const API = 'https://api.roclassicidle.com.br/';
-  const VERSION = 35;
+  const VERSION = 36;
   const S = (window.__rci = window.__rci || { tpl: {}, auth: null });
   // A click on the bookmark always takes over: the dashboard has just switched to a new session id, so an older run's data
   // would be thrown away. The older run stops at its next background request (generation check in the request gate).
@@ -705,16 +705,26 @@
     }
 
     /* ---------- which account is this? main, conta 2 (its own listing slots) or a character the server ignores ---------- */
-    S.role = 'main'; S.charId = null; S.charNome = '';
-    try {
-      const eu = await getApi('/rmt/eu', 'bg');
-      const pc = (eu.personagens || []).find((x) => x.noJogo) || {};
-      S.charId = pc.id || null; S.charNome = pc.nome || '';
-      let ids = null;
-      try { ids = ((await getApi('/rmt/minhas/listagens?status=ATIVA', 'bg')).itens || []).map((a) => a.id); } catch (e) {}
-      const who = await rpc('/api/whoami', { acct: S.charId, nome: S.charNome, zeny: pc.zeny, ids });
-      if (who && who.role) S.role = who.role;
-    } catch (e) {}
+    /* The pause flag lives on in this tab between runs: a session that went idle before this click would block every
+       read below forever (2026-12-04: conta 2 hung here after a re-click). The player just clicked: reopen it now. */
+    if (NET.paused || !S.auth) { status('Sessão do mercado ociosa: reabrindo o Mercado…'); await refreshSession().catch(() => false); }
+    // Which account is this? Asked through the command lane (not held by the pause). Until it is known nothing that
+    // writes runs: a tab that can't tell must never act as the main account.
+    S.role = null; S.charId = null; S.charNome = '';
+    for (let tries = 0; !S.role; tries++) {
+      check();
+      try {
+        if (NET.paused || !S.auth) await refreshSession().catch(() => false);
+        const eu = await getApi('/rmt/eu', 'cmd');
+        const pc = (eu.personagens || []).find((x) => x.noJogo) || {};
+        S.charId = pc.id || null; S.charNome = pc.nome || '';
+        let ids = null;
+        try { ids = ((await getApi('/rmt/minhas/listagens?status=ATIVA', 'cmd')).itens || []).map((a) => a.id); } catch (e) {}
+        const who = S.charId ? await rpc('/api/whoami', { acct: S.charId, nome: S.charNome, zeny: pc.zeny, ids }) : null;
+        if (who && who.role) S.role = who.role;
+      } catch (e) {}
+      if (!S.role) { status(`Não consegui identificar a conta (sessão do mercado ou painel). Tento de novo em 20 s… (${tries + 1})`); await sleep(20000); }
+    }
     if (S.role === 'alt') status(`Conta 2 (${S.charNome || 'personagem'}): só o piloto e os alertas rodam aqui; a leitura do mercado fica com a conta principal.`);
     if (S.role === 'off') status('Este personagem não é a conta principal e a conta 2 está desligada (Piloto › Conta 2): só os alertas rodam aqui.');
 

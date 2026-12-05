@@ -1434,7 +1434,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/auto/plan' && req.method === 'POST') return send(res, 200, autoPlan(await readBody(req)));
     if (url.pathname === '/api/auto/report' && req.method === 'POST') return send(res, 200, autoReport(await readBody(req)));
-    if (url.pathname === '/api/whoami' && req.method === 'POST') return send(res, 200, whoami(await readBody(req)));
+    if (url.pathname === '/api/whoami' && req.method === 'POST') { const b = await readBody(req), w = whoami(b); console.log(new Date().toLocaleTimeString(), 'whoami', b.acct, b.nome || '', '->', w.role); return send(res, 200, w); }
     if (url.pathname === '/api/poll' && req.method === 'POST') return send(res, 200, poll(await readBody(req)));
     if (url.pathname === '/api/auto/preview' && req.method === 'GET') {
       const over = {};
