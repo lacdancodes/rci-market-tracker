@@ -4,7 +4,7 @@
 (async () => {
   const ORIGIN = '__RCI_ORIGIN__';
   const API = 'https://api.roclassicidle.com.br/';
-  const VERSION = 39;
+  const VERSION = 40;
   const S = (window.__rci = window.__rci || { tpl: {}, auth: null });
   // A click on the bookmark always takes over: the dashboard has just switched to a new session id, so an older run's data
   // would be thrown away. The older run stops at its next background request (generation check in the request gate).
@@ -939,11 +939,11 @@
       // conta 2 never lists its own things: there a tag only says keep it or sell it to the NPC
       const FLAGS = S.role === 'alt' ? [null, 'manter', 'vender', 'npc'] : [null, 'manter', 'vender', 'npc', 'conta2'];
       const FLAG_TXT = { manter: '🔒 manter', vender: 'vender!', npc: 'NPC ✓', conta2: '📦 conta 2', piloto: '🤖 piloto' };
-      const label = (v) => v.flag ? FLAG_TXT[v.flag] : v.v === 'npc' ? 'NPC' : v.v === 'travado' ? 'trav.' : v.v === 'carta' ? 'carta' : v.v === 'uso' ? '' : fmt(v.net);
+      const label = (v) => v.flag ? FLAG_TXT[v.flag] : v.v === 'npc' ? 'NPC' : v.v === 'travado' ? 'trav.' : v.v === 'carta' ? 'carta' : v.v === 'uso' ? '' : fmt(v.list ?? v.net);
       const why = (v) => {
         const a = [];
-        if (v.v === 'mercado') a.push(`ANUNCIAR: vale uns ${zeny(v.net)} líquido no mercado.`);
-        if (v.v === 'talvez') a.push(`TALVEZ: uns ${zeny(v.net)} no mercado, mas abaixo do seu mínimo de mercado vende devagar. Venda no NPC se precisar de espaço.`);
+        if (v.v === 'mercado') a.push(v.list != null ? `ANUNCIAR: o piloto anuncia a ${zeny(v.list)} (você recebe ~${zeny(v.net)} depois da taxa de 5%).` : `ANUNCIAR: vale uns ${zeny(v.net)} líquido no mercado.`);
+        if (v.v === 'talvez') a.push(`TALVEZ: valeria ${zeny(v.list != null ? v.unit : v.net)} no mercado (~${zeny(v.net)} líquido), mas abaixo do seu mínimo de mercado vende devagar. Venda no NPC se precisar de espaço.`);
         if (v.v === 'npc') a.push('NPC: não compensa anunciar' + (v.net != null ? ` (mercado ~${zeny(v.net)})` : '') + '.');
         if (v.v === 'travado') a.push('Travado contra venda por você: não mexo.');
         if (v.v === 'carta') a.push('Tem carta: tire a carta antes de vender no NPC (o NPC leva a carta junto).');
@@ -1045,7 +1045,7 @@ Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${F
           if (!v || off || v.v === 'uso') { if (tag) tag.remove(); row.classList.remove('rci-keep', 'rci-sell'); if (!v && !off) nUnknown++; continue; }
           if (!tag) { tag = document.createElement('span'); row.appendChild(tag); }
           const sell = sellable(v);
-          const txt = v.flag === 'manter' ? '🔒 manter' : sell ? 'vender ✓' : v.v === 'mercado' ? 'mercado ' + fmt(v.net) : v.v === 'talvez' ? 'talvez ' + fmt(v.net) : v.v === 'travado' ? 'travado' : v.v === 'carta' ? 'tire a carta' : v.flag === 'vender' ? 'mercado (marcado)' : label(v);
+          const txt = v.flag === 'manter' ? '🔒 manter' : sell ? 'vender ✓' : v.v === 'mercado' ? 'mercado ' + fmt(v.list ?? v.net) : v.v === 'talvez' ? 'talvez ' + fmt(v.list != null ? v.unit : v.net) : v.v === 'travado' ? 'travado' : v.v === 'carta' ? 'tire a carta' : v.flag === 'vender' ? 'mercado (marcado)' : label(v);
           const cls = 'rci-ns ' + (v.flag === 'manter' ? 'manter' : sell ? 'npc' : v.v);
           if (tag.className !== cls) tag.className = cls;
           if (tag.textContent !== txt) tag.textContent = txt;

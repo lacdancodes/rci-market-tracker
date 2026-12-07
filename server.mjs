@@ -574,6 +574,17 @@ function bagVerdicts(p) {
       }
     }
     const { listMin: BAG_LIST, npcMax: BAG_MAYBE } = bagCfg();
+    /* Gear is judged by the exact price the autopilot would list it at (2026-12-07, user: the overlay said 950k and the
+       piece was listed at 400k): its value (the same rune model the repricer uses) x sellStart, never above 0.97x the
+       cheapest equal-or-better copy for sale. The evidence above stays in the tooltip only. */
+    let list = null, value = null;
+    if (GEAR_C.has(x.categoria) || (!x.categoria && (x.opcoes || []).length)) {
+      value = pieceValue({ itemId: id, refino, cartas: x.cartas || [], opcoes: x.opcoes || [] }) || unit;
+      const start = autoCfg().sellStart ?? 0.85, capped = cheapest != null && 0.97 * cheapest < start * value;
+      const raw = nice(capped ? 0.97 * cheapest : start * value);
+      how = capped ? `${Math.round(start * 100)}% do valor (${Math.round(value / 1000)}k), mas há igual ou melhor à venda a ${Math.round(cheapest / 1000)}k` : `${Math.round(start * 100)}% do valor (${Math.round(value / 1000)}k; antes: ${how})`;
+      unit = raw; list = Math.max(BAG_LIST || 30000, raw);
+    }
     const net = Math.round(unit * qty * 0.95);
     const npcUnit = db.npc[id] ? db.npc[id].price : null, npc = npcUnit != null ? npcUnit * qty : null;
     let v;
@@ -584,7 +595,7 @@ function bagVerdicts(p) {
     else if (npc != null && npc >= net) v = 'npc';
     else if (net >= BAG_MAYBE) v = 'talvez';
     else v = 'npc';
-    return { key: x.key, v, net, unit: Math.round(unit), npc, npcUnit, how, conf, cheapest: cheapest && Math.round(cheapest), rivals: rivals.length, stock: b.estoque ?? null, flag: db.flags[x.key] || null, weaker: floorL, byCount };
+    return { key: x.key, v, net, unit: Math.round(unit), list, value: value && Math.round(value), npc, npcUnit, how, conf, cheapest: cheapest && Math.round(cheapest), rivals: rivals.length, stock: b.estoque ?? null, flag: db.flags[x.key] || null, weaker: floorL, byCount };
   });
 }
 
