@@ -4,7 +4,7 @@
 (async () => {
   const ORIGIN = '__RCI_ORIGIN__';
   const API = 'https://api.roclassicidle.com.br/';
-  const VERSION = 38;
+  const VERSION = 39;
   const S = (window.__rci = window.__rci || { tpl: {}, auth: null });
   // A click on the bookmark always takes over: the dashboard has just switched to a new session id, so an older run's data
   // would be thrown away. The older run stops at its next background request (generation check in the request gate).
@@ -937,7 +937,7 @@
 .ns-item{position:relative}.rci-ns{position:absolute;right:62px;top:2px;font:700 9px/12px system-ui;padding:0 3px;border-radius:4px;color:#111;pointer-events:none}`;
       // keep/sell flags set by clicking a badge (the autopilot obeys them): auto -> manter -> vender -> npc -> auto
       // conta 2 never lists its own things: there a tag only says keep it or sell it to the NPC
-      const FLAGS = S.role === 'alt' ? [null, 'manter', 'npc'] : [null, 'manter', 'vender', 'npc', 'conta2'];
+      const FLAGS = S.role === 'alt' ? [null, 'manter', 'vender', 'npc'] : [null, 'manter', 'vender', 'npc', 'conta2'];
       const FLAG_TXT = { manter: '🔒 manter', vender: 'vender!', npc: 'NPC ✓', conta2: '📦 conta 2', piloto: '🤖 piloto' };
       const label = (v) => v.flag ? FLAG_TXT[v.flag] : v.v === 'npc' ? 'NPC' : v.v === 'travado' ? 'trav.' : v.v === 'carta' ? 'carta' : v.v === 'uso' ? '' : fmt(v.net);
       const why = (v) => {
@@ -977,7 +977,7 @@
           if (tag.textContent !== txt) tag.textContent = txt;
           const tip = why(v) + (canFlag ? `
 
-Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${FLAGS[(FLAGS.indexOf(v.flag || null) + 1) % FLAGS.length] || 'automático'}. ${S.role === 'alt' ? 'manter = nunca vai para o NPC; NPC = pode vender no NPC. A conta 2 nunca anuncia itens seus.' : 'O piloto automático obedece: manter = nunca vende; vender = anuncia mesmo abaixo de 150k; NPC = não anuncia; conta 2 = vai para a outra conta (troque no jogo, ela anuncia lá).'}` : v.flag === 'piloto' ? ' · Peça do piloto automático: ele anuncia sozinho. Nunca vai para o NPC.' : '');
+Clique na etiqueta: ${v.flag ? 'agora "' + v.flag + '"' : 'automático'} → ${FLAGS[(FLAGS.indexOf(v.flag || null) + 1) % FLAGS.length] || 'automático'}. ${S.role === 'alt' ? 'manter = nunca vai para o NPC; vender = a conta 2 anuncia (mínimo de 400k); NPC = pode vender no NPC. Sem etiqueta, a conta 2 não anuncia itens seus.' : 'O piloto automático obedece: manter = nunca vende; vender = anuncia mesmo abaixo de 150k; NPC = não anuncia; conta 2 = vai para a outra conta (troque no jogo, ela anuncia lá).'}` : v.flag === 'piloto' ? ' · Peça do piloto automático: ele anuncia sozinho. Nunca vai para o NPC.' : '');
           if (t.title !== tip) { t.title = tip; tag.title = tip; }
           if (canFlag && !tag.dataset.wired) {
             tag.dataset.wired = '1';

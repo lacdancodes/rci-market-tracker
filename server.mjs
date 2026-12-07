@@ -46,7 +46,7 @@ const DEFAULT_SETTINGS = { delayMs: 350, perPage: 100, deepLimit: 60, deepSold: 
   lab: { budget: 1000000, maxPositions: 5, maxPerItem: 250000, minSellThrough: 0.3, minMarginPct: 25, maxAgeHours: 24, minRuneDemand: 0.4 },
   // second account ("conta 2"): its own listing slots. Main keeps the pricier deals (resale >= mainMin), the alt buys
   // resale altMin..altMax with its own zeny; main pieces it cannot list (100 new listings / 24 h) are asked to be traded over.
-  multi: { on: false, mainId: null, altId: null, altNome: '', dayLimit: 100, reserve: 6, mainMin: 2000000, altMin: 500000, altMax: 2000000,
+  multi: { on: false, mainId: null, altId: null, altNome: '', dayLimit: 100, reserve: 6, mainMin: 2000000, mainKeepFree: 15, altMin: 500000, altMax: 2000000,
     altMaxBuysDay: 20, altMaxPerItem: 1200000, altKeepZeny: 100000 } };
 const db = {
   settings: { ...DEFAULT_SETTINGS, ...load('settings', {}) },
@@ -859,6 +859,20 @@ function autoPlan(p) {
   // (2026-12-03: a Disfarce bought at 500k was listed here at 425k). Runes compared by their numbers only, since the
   // inventory and the market word some runes differently.
   const numKey = (id, o) => id + '#' + (o || []).map((x) => String(x.texto || x).replace(/[^0-9+%-]/g, '')).sort().join('|');
+  /* Main keeps its cheaper pieces while it has room (2026-12-07, user: "if we have the spot ... let's just try to make
+     a quick buck on it"): sub-mainMin pieces only go to conta 2 once main is down to mainKeepFree free slots. */
+  const mainFree = 50 - mine.length, roomy = !multiOn || mainFree > (M.mainKeepFree ?? 15);
+  if (multiOn && roomy && !cfg.dry) {
+    // own pieces asked to go to conta 2 that are still in main's bag: cancel the request, main lists them itself
+    const inMainBag = new Map(); for (const b of p.bag || []) { const k = numKeyOf(b.itemId, b.refino, b.opcoes); inMainBag.set(k, (inMainBag.get(k) || 0) + 1); }
+    let cancelled = false;
+    for (const t of Object.values(db.trades)) {
+      if (!(t.own && t.status === 'comprado' && t.transfer && t.transfer.state === 'pedido' && isMainT(t))) continue;
+      const k = numKeyOf(t.itemId, t.refino, t.opcoes); if (!inMainBag.get(k)) continue;
+      inMainBag.set(k, inMainBag.get(k) - 1); delete db.trades[t.id]; cancelled = true;
+    }
+    if (cancelled) save('trades', db.trades);
+  }
   const pending = new Map();
   for (const t of Object.values(db.trades)) if (t.status === 'comprado' && isMainT(t)) { const k = numKey(t.itemId, t.opcoes); pending.set(k, (pending.get(k) || 0) + 1); }
   for (const e of Object.values(db.relist)) if (acctOfT(e) === 'main') { const k = numKey(e.itemId, e.opcoes); pending.set(k, (pending.get(k) || 0) + 1); }
@@ -937,8 +951,9 @@ function autoPlan(p) {
     for (const t of Object.values(db.trades)) if (t.own && t.status === 'movendo' && now - t.openedAt > 36e5) { delete db.trades[t.id]; touched = true; }
     // listings already pulled for the move (a stale listing read must not pull or record them twice)
     const moving = new Set(Object.values(db.trades).flatMap((t) => t.status === 'movendo' ? [t.newListingId] : t.prevListingId ? [t.prevListingId] : []));
+    const needFree = Math.max(0, (M.mainKeepFree ?? 15) - mainFree);   // 0 while main has room: keep them here
     for (const l of own) {
-      if (n >= 6) break;
+      if (n >= Math.min(6, needFree)) break;
       if (pulled.has(l.id) || moving.has(l.id) || (l.travadaAte || 0) > now || l.precoMinor >= M.mainMin) continue;
       let t = tradeBy.get(l.id);
       if (!t) {
@@ -1036,7 +1051,7 @@ function autoPlan(p) {
   for (const t of waitingMain) {
     // main sells only pieces worth mainMin or more: a cheaper bought piece goes to conta 2, not to main's market
     // (2026-12-04, user: "if we bought them, they're supposed to go to the second account")
-    if (multiOn && t.kind === 'gear' && (t.targetPrice || 0) < M.mainMin) { stuck.push(t); continue; }
+    if (multiOn && !roomy && t.kind === 'gear' && (t.targetPrice || 0) < M.mainMin) { stuck.push(t); continue; }
     if (lbLeft <= 0) { stuck.push(t); continue; }
     if ((t.listTries || 0) >= 3 && now - (t.listTriedAt || 0) < 3 * 36e5) continue;
     actions.push({ type: 'listbuy', tradeId: t.id, tries: t.listTries || 0, kind: t.kind, itemId: t.itemId, nome: t.nome, refino: t.refino || 0, opcoes: t.opcoes || [], qty: t.qty || 1, to: t.targetPrice, why: 'comprado antes, ainda sem anúncio' }); lbLeft--;
@@ -1181,9 +1196,31 @@ function altPlan(p, cfg) {
   }
   if (touched) save('trades', db.trades);
   save('alt', db.alt);
+  /* Relists that gave up after 12 tries (the market had not seen the piece back yet) whose piece IS in conta 2's market
+     bag now: try again here. (2026-12-07: a Claymore, a Brinco and others sat in the bag for days, never relisted.) */
+  {
+    let rq = false;
+    const left = new Map(inBag);   // pieces already queued here (an active relist) are taken first
+    for (const e of Object.values(db.relist)) if (acctOfT(e) === 'alt' && (e.tries || 0) < 12) { const k = numKey(e.itemId, e.refino, e.opcoes); if (left.get(k)) left.set(k, left.get(k) - 1); }
+    for (const e of Object.values(db.relist)) {
+      if ((e.tries || 0) < 12) continue;
+      const k = numKey(e.itemId, e.refino, e.opcoes); if (!left.get(k)) continue;
+      left.set(k, left.get(k) - 1); Object.assign(e, { acct: 'alt', tries: 0, lastTry: 0 }); if (e.tradeId && db.trades[e.tradeId]) db.trades[e.tradeId].acct = 'alt'; rq = true;
+    }
+    if (rq) save('relist', db.relist);
+  }
+  // bag pieces you marked "vender" on conta 2 (unlocked gear, not an autopilot piece already handled above)
+  const busy = new Map();
+  for (const t of Object.values(db.trades)) if (isAltT(t) && t.status === 'comprado') { const k = numKey(t.itemId, t.refino, t.opcoes); busy.set(k, (busy.get(k) || 0) + 1); }
+  for (const e of Object.values(db.relist)) if (acctOfT(e) === 'alt' && (e.tries || 0) < 12) { const k = numKey(e.itemId, e.refino, e.opcoes); busy.set(k, (busy.get(k) || 0) + 1); }
+  const toSell = bag.filter((b) => {
+    if (db.flags[rkey(b.itemId, b.refino, b.opcoes)] !== 'vender') return false;
+    const k = numKey(b.itemId, b.refino, b.opcoes); if (busy.get(k)) { busy.set(k, busy.get(k) - 1); return false; }
+    return true;
+  });
   const own = mine.filter((l) => !isNudge(l) && tradeBy.has(l.id) && (l.quantidade || 1) === 1).sort((a, b) => (a.criadaEm || 0) - (b.criadaEm || 0));
   if (!p.rivals) {
-    const need = [...own].sort((a, b) => (rivalSeen.get(a.itemId) || 0) - (rivalSeen.get(b.itemId) || 0)).map((l) => l.itemId);
+    const need = [...new Set(toSell.slice(0, cfg.maxList || 4).map((b) => b.itemId))].concat([...own].sort((a, b) => (rivalSeen.get(a.itemId) || 0) - (rivalSeen.get(b.itemId) || 0)).map((l) => l.itemId));
     return { on: true, dry: !!cfg.dry, role: 'alt', needRivals: [...new Set(need)].slice(0, 8) };
   }
   for (const id of Object.keys(p.rivals)) rivalSeen.set(Number(id), now);
@@ -1219,6 +1256,18 @@ function altPlan(p, cfg) {
     if (lbLeft <= 0) break;
     if ((t.listTries || 0) >= 3 && now - (t.listTriedAt || 0) < 3 * 36e5) continue;
     actions.push({ type: 'listbuy', tradeId: t.id, tries: t.listTries || 0, kind: t.kind, itemId: t.itemId, nome: t.nome, refino: t.refino || 0, opcoes: t.opcoes || [], qty: t.qty || 1, to: t.targetPrice, why: t.transfer ? 'chegou da conta principal' : 'comprado antes, ainda sem anúncio' }); lbLeft--;
+  }
+  {
+    const minL = Math.max(30000, bagCfg().listMin || 0);
+    let free = 50 - mine.length - (cfg.keepFree ?? 2), lists = 0;
+    for (const b of toSell) {
+      if (lists >= (cfg.maxList || 4) || free <= 0 || lbLeft <= 0) break;
+      const c = cheapestFor(b); if (c === undefined) continue;   // rivals not read this cycle
+      const val = pieceValue(b);
+      const to = Math.max(minL, nice(Math.min(0.85 * (val || minL), c != null ? 0.97 * c : Infinity)));
+      actions.push({ type: 'list', itemId: b.itemId, nome: (db.items[b.itemId + '|ZENY'] || {}).nome || '#' + b.itemId, refino: b.refino || 0, opcoes: b.opcoes || [], cartas: b.cartas || [], key: rkey(b.itemId, b.refino, b.opcoes), to, why: 'marcado "vender" (conta 2)' });
+      lists++; free--; lbLeft--; room--;
+    }
   }
   // buys: the middle band, paid with this character's zeny (keeps a little for fees)
   if (cfg.autoBuy) {
