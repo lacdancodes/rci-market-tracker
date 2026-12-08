@@ -768,7 +768,14 @@ function sellTarget(l, { c, t, now = Date.now(), cfg = autoCfg() }) {
   if (c != null && 0.97 * c < target) { target = 0.97 * c; why = `abaixo do rival igual ou melhor a ${k(c)}`; }
   if (drop > 0 && age > 24 * 36e5 && l.precoMinor * (1 - drop) < target) { target = l.precoMinor * (1 - drop); why = `${Math.floor(age / 864e5) || 1} dia(s) sem vender: -${Math.round(drop * 100)}%`; }
   if (t && held > 7 * 864e5) { target = Math.min(target, l.precoMinor * 0.7); why = '7 dias desde a compra: sair'; }
-  const floor = t && !t.own ? Math.ceil(t.buyPrice / 0.95 / 1000) * 1000 : Math.max(30000, bagCfg().listMin || 0);
+  /* Stale exit (2026-12-08, user: yes): an autopilot buy still unsold staleDays (5) after purchase stops guarding its
+     break-even floor: it goes just under the cheapest equal-or-better copy, or keeps the daily cuts, down to staleFloor
+     (30%) of its cost, to free the slot for a better piece. Never your own items (drops, pieces moved from main). */
+  const stale = !!(t && !t.own && t.buyPrice > 0 && held > (cfg.staleDays ?? 5) * 864e5);
+  if (stale && c != null && 0.97 * c < target) { target = 0.97 * c; why = `${Math.floor(held / 864e5)} dias sem vender: abaixo do rival a ${k(c)}, mesmo com prejuízo`; }
+  else if (stale) why += ` · ${Math.floor(held / 864e5)} dias: piso abaixo do custo`;
+  const floor = t && !t.own ? (stale ? Math.max(30000, Math.round(t.buyPrice * (cfg.staleFloor ?? 0.3))) : Math.ceil(t.buyPrice / 0.95 / 1000) * 1000)
+    : Math.max(30000, bagCfg().listMin || 0);
   const solid = c != null || (f ? !f.modelOnly && (f.evidence?.sales || 0) >= 2 : true);
   const ck = rkey(l.itemId, l.refino, l.opcoes), last = db.cuts[ck];
   const recent = !!(last && now - last.at < 24 * 36e5);
@@ -793,7 +800,7 @@ function sellPreview(over = {}) {
   const cfg = { ...autoCfg(), ...over }, now = Date.now();
   const hedgeIds = new Set((db.settings.hedge || []).map((h) => h.listingId).filter(Boolean));
   const tradeBy = new Map(Object.values(db.trades).filter((t) => t.newListingId).map((t) => [t.newListingId, t]));
-  const mine = liveListings().filter((l) => l.status === 'ATIVA');
+  const mine = (over.acct === 'alt' ? Object.values(db.alt.listings) : liveListings()).filter((l) => l.status === 'ATIVA');
   const ownIds = new Set(mine.map((l) => l.id).concat(Object.values(db.trades).map((t) => t.listingId)));
   const rivalsOf = new Map();
   for (const d of Object.values(db.details)) { const a = rivalsOf.get(d.itemId) || []; for (const x of d.anuncios || []) if (!x.minha && (x.status || 'ATIVA') === 'ATIVA') a.push({ ...x, refino: x.refino ?? d.refino }); rivalsOf.set(d.itemId, a); }
@@ -1515,6 +1522,7 @@ const server = http.createServer(async (req, res) => {
       const over = {};
       for (const k of ['sellStart', 'sellDrop', 'maxStep']) { const v = Number(url.searchParams.get(k)); if (url.searchParams.has(k) && isFinite(v)) over[k] = v; }
       if (url.searchParams.has('raise')) over.raise = url.searchParams.get('raise') !== '0';
+      if (url.searchParams.get('acct') === 'alt') over.acct = 'alt';
       return send(res, 200, { rows: sellPreview(over), cuts: db.cuts });
     }
     if (url.pathname === '/api/auto' && req.method === 'GET') return send(res, 200, { cfg: autoCfg(), today: autoWritesToday(), log: db.autolog.slice(0, 60), flags: db.flags, relist: Object.values(db.relist).filter((e) => (e.tries || 0) < 12), flaggedBag: db.flaggedBag || null,
