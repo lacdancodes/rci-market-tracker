@@ -605,6 +605,18 @@ function bagVerdicts(p) {
    the ceiling, capped by what the runes cost one by one. Stackables: the cheapest asks are a deal when they sit 10%+
    under the last 3 days' average sale and the item trades 2+ units a day; only as many units as the market takes in
    about six hours (a quarter of a day's volume), so they can be resold within a day. Nothing is bought here. */
+/* Buy guards (2026-12-08 review): main ended up holding 6 Binóculos listed at 2.4-14M while plain ones fell 68% in a
+   week and runed ones sold at 1.0-1.3M; the 15M "fair" came from one outlier sale. Skip a deal when we already hold
+   enough open copies of the item (2, or 1 per 75 sales/week on very liquid items), or when the resale is far above
+   what a liquid item actually trades at. (The game's variacaoPercentual is no crash signal for gear: it compares the
+   cheapest plain copy with an average that includes runed sales, so half of all gear reads -40% or worse.) */
+const buyRisk = (d, T, cfg) => {
+  const m = db.items[d.itemId + '|ZENY'] || {};
+  const same = T.filter((t) => t.itemId === d.itemId && !['vendido', 'cancelado', 'falhou'].includes(t.status)).length;
+  if (same >= Math.max(cfg.maxSameItem ?? 2, Math.floor((m.vendas7Dias || 0) / 75))) return `já temos ${same} em aberto`;
+  if ((m.vendas7Dias || 0) >= 10 && m.media7DiasMinor > 0 && (d.resale || 0) > (cfg.maxOverAvg ?? 4) * m.media7DiasMinor) return `revenda ${Math.round(d.resale / m.media7DiasMinor)}x a média de 7 dias`;
+  return null;
+};
 const DEAL = { minProfit: 60000, minRoi: 1.0, minRoiNoRival: 0.9, topStat: /^(ATQ|ATQ mágico|Crítico|Conjuração|Velocidade de ataque)/, minResale: 150000, minDemand: 0.4, maxAgeH: 24, fungCut: 0.9, fungMinRoi: 0.06, fungMinProfit: 20000 };
 // dry = re-judge a saved payload (for tuning): marks nothing as seen, saves nothing
 function scanDeals(p, dry = false) {
@@ -1104,6 +1116,7 @@ function autoPlan(p) {
       if (!(cost > 0) || cost > lab.maxPerItem || used + cost > lab.budget || spent + cost > cfg.maxSpendDay) continue;
       if (T.some((t) => t.listingId === d.id)) continue;
       if (d.kind === 'gear') {
+        if (buyRisk(d, T, cfg)) continue;
         if (!(d.opcoes || []).some((o) => DEAL.topStat.test(String(o.texto || o)))) continue;   // the lab's winners: top stats only
         if (d.criadaEm && now - d.criadaEm > 24 * 36e5) continue;
         if (d.roi < (d.tier === 'A' ? (cfg.buyMinRoi ?? 0.9) + 0.1 : (cfg.buyMinRoi ?? 0.9))) continue;   // margin knob (Piloto → Comprar)
@@ -1299,6 +1312,7 @@ function altPlan(p, cfg) {
       const cost = d.price;
       if (!(cost > 0) || cost > M.altMaxPerItem || cost > wallet || used + cost > lab.budget) continue;
       if (T.some((t) => t.listingId === d.id)) continue;
+      if (buyRisk(d, T, cfg)) continue;
       if (!(d.opcoes || []).some((o) => DEAL.topStat.test(String(o.texto || o)))) continue;
       if (d.criadaEm && now - d.criadaEm > 24 * 36e5) continue;
       if (d.roi < (d.tier === 'A' ? (cfg.buyMinRoi ?? 0.9) + 0.1 : (cfg.buyMinRoi ?? 0.9))) continue;
